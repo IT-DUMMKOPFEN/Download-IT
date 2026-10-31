@@ -66,9 +66,21 @@ def find_ffmpeg():
 
 def find_deno():
     """Deno is the JavaScript runtime yt-dlp needs for full YouTube support."""
+    names = ("deno.exe", "deno") if os.name == "nt" else ("deno",)
+    # 1. the copy bundled into the packaged app
+    bundle_dirs = [getattr(sys, "_MEIPASS", None),
+                   os.path.dirname(os.path.abspath(sys.executable)),
+                   os.path.dirname(os.path.abspath(__file__))]
+    for base in filter(None, bundle_dirs):
+        for name in names:
+            candidate = os.path.join(base, "deno_bin", name)
+            if os.path.isfile(candidate):
+                return _make_executable(candidate)
+    # 2. an installed Deno
     path = shutil.which("deno")
     if path:
         return path
+    # 3. the pip package "deno"
     try:
         import deno as deno_pkg
         base = os.path.dirname(os.path.abspath(deno_pkg.__file__))

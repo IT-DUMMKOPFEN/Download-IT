@@ -17,12 +17,16 @@ jobs:
         include:
           - os: windows-latest
             name: windows-x64
+            deno: x86_64-pc-windows-msvc
           - os: macos-latest
             name: macos-arm64
+            deno: aarch64-apple-darwin
           - os: macos-15-intel
             name: macos-intel
+            deno: x86_64-apple-darwin
           - os: ubuntu-22.04
             name: linux-x86_64
+            deno: x86_64-unknown-linux-gnu
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -39,7 +43,15 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install --upgrade "yt-dlp[default]" imageio-ffmpeg pyinstaller
-          pip install --upgrade deno || echo "::warning::Deno could not be installed"
+
+      - name: Download Deno (JavaScript runtime for YouTube)
+        run: |
+          curl -fsSL -o deno.zip "https://github.com/denoland/deno/releases/latest/download/deno-${{ matrix.deno }}.zip"
+          mkdir -p deno_dl
+          python -c "import zipfile; zipfile.ZipFile('deno.zip').extractall('deno_dl')"
+          chmod +x deno_dl/deno* || true
+          ls -la deno_dl
+          ./deno_dl/deno* --version
 
       - name: Check bundled tools
         run: |
@@ -50,7 +62,9 @@ jobs:
       - name: Build app
         run: |
           EXTRA=()
-          python -c "import deno" >/dev/null 2>&1 && EXTRA+=(--collect-all deno)
+          for f in deno_dl/deno deno_dl/deno.exe; do
+            [ -f "$f" ] && EXTRA+=(--add-binary "$f:deno_bin")
+          done
           python -c "import yt_dlp_ejs" >/dev/null 2>&1 && EXTRA+=(--collect-all yt_dlp_ejs)
           MAC=()
           if [ "$RUNNER_OS" = "macOS" ]; then
@@ -68,6 +82,7 @@ jobs:
           YT=$(python -c "import yt_dlp; print(yt_dlp.version.__version__)")
           echo "::notice title=${{ matrix.name }}::yt-dlp=$YT | ffmpeg=${FF:-MISSING} | deno=${DN:-MISSING} | ejs=${EJS:-MISSING}"
           [ -n "$FF" ] || { echo "::error::FFmpeg not bundled"; exit 1; }
+          [ -n "$DN" ] || { echo "::error::Deno not bundled"; exit 1; }
 
       - name: Package
         run: |

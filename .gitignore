@@ -3,3 +3,5 @@ build/
 dist/
 __pycache__/
 *.spec
+deno_dl/
+deno.zip
