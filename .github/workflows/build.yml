@@ -62,9 +62,11 @@ jobs:
       - name: Build app
         run: |
           EXTRA=()
-          for f in deno_dl/deno deno_dl/deno.exe; do
-            [ -f "$f" ] && EXTRA+=(--add-binary "$f:deno_bin")
-          done
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            EXTRA+=(--add-binary "deno_dl/deno.exe;deno_bin")
+          else
+            EXTRA+=(--add-binary "deno_dl/deno:deno_bin")
+          fi
           python -c "import yt_dlp_ejs" >/dev/null 2>&1 && EXTRA+=(--collect-all yt_dlp_ejs)
           MAC=()
           if [ "$RUNNER_OS" = "macOS" ]; then
