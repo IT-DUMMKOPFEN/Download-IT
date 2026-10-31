@@ -60,6 +60,15 @@ jobs:
             "${MAC[@]}" --collect-submodules yt_dlp --collect-all imageio_ffmpeg "${EXTRA[@]}" \
             youtube_downloader.py
 
+      - name: Verify bundled tools
+        run: |
+          FF=$(find dist -type f -iname 'ffmpeg-*' | head -1)
+          DN=$(find dist -type f \( -name 'deno' -o -name 'deno.exe' \) | head -1)
+          EJS=$(find dist -type d -name 'yt_dlp_ejs' | head -1)
+          YT=$(python -c "import yt_dlp; print(yt_dlp.version.__version__)")
+          echo "::notice title=${{ matrix.name }}::yt-dlp=$YT | ffmpeg=${FF:-MISSING} | deno=${DN:-MISSING} | ejs=${EJS:-MISSING}"
+          [ -n "$FF" ] || { echo "::error::FFmpeg not bundled"; exit 1; }
+
       - name: Package
         run: |
           OUT="YouTube-Downloader-0.1a-${{ matrix.name }}"
