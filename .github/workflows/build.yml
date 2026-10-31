@@ -1,0 +1,100 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            name: windows-x64
+          - os: macos-latest
+            name: macos-arm64
+          - os: macos-15-intel
+            name: macos-intel
+          - os: ubuntu-22.04
+            name: linux-x86_64
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install --upgrade "yt-dlp[default]" imageio-ffmpeg pyinstaller
+          pip install --upgrade deno || echo "::warning::Deno could not be installed"
+
+      - name: Check bundled tools
+        run: |
+          python -c "import tkinter; print('Tk', tkinter.TkVersion)"
+          python -c "import yt_dlp; print('yt-dlp', yt_dlp.version.__version__)"
+          python -c "import imageio_ffmpeg; print('ffmpeg', imageio_ffmpeg.get_ffmpeg_exe())"
+
+      - name: Build app
+        run: |
+          EXTRA=()
+          python -c "import deno" >/dev/null 2>&1 && EXTRA+=(--collect-all deno)
+          python -c "import yt_dlp_ejs" >/dev/null 2>&1 && EXTRA+=(--collect-all yt_dlp_ejs)
+          MAC=()
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            MAC=(--osx-bundle-identifier de.itdummkopfen.youtubedownloader)
+          fi
+          pyinstaller --noconfirm --clean --windowed --onedir --name "YouTube-Downloader" \
+            "${MAC[@]}" --collect-submodules yt_dlp --collect-all imageio_ffmpeg "${EXTRA[@]}" \
+            youtube_downloader.py
+
+      - name: Package
+        run: |
+          OUT="YouTube-Downloader-0.1a-${{ matrix.name }}"
+          cd dist
+          case "$RUNNER_OS" in
+            Windows) 7z a -tzip "../$OUT.zip" YouTube-Downloader > /dev/null; echo "FILE=$OUT.zip" >> "$GITHUB_ENV" ;;
+            macOS)   ditto -c -k --keepParent YouTube-Downloader.app "../$OUT.zip"; echo "FILE=$OUT.zip" >> "$GITHUB_ENV" ;;
+            Linux)   tar -czf "../$OUT.tar.gz" YouTube-Downloader; echo "FILE=$OUT.tar.gz" >> "$GITHUB_ENV" ;;
+          esac
+          ls -la ..
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: ${{ env.FILE }}
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          name: YouTube Downloader ${{ github.ref_name }}
+          prerelease: true
+          files: out/*
+          body: |
+            YouTube Downloader 0.1a by IT-Dummkopfen
+
+            - **Windows:** unzip, open the folder, start `YouTube-Downloader.exe`
+            - **macOS:** unzip, then right-click the app › Open (it is not signed by Apple). Apple Silicon = arm64, older Macs = intel
+            - **Linux:** `tar -xzf …tar.gz` then run `YouTube-Downloader/YouTube-Downloader`
+
+            Only download videos you made yourself or are allowed to download.
