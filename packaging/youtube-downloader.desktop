@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=YouTube Downloader
+Comment=Simple YouTube downloader by IT-Dummkopfen
+Exec=YouTube-Downloader
+Icon=youtube-downloader
+Terminal=false
+Categories=AudioVideo;Network;

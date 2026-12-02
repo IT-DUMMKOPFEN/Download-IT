@@ -372,7 +372,8 @@ class App:
         messagebox.showinfo(
             f"About {APP_NAME}",
             f"{APP_NAME}\nVersion {VERSION}\nby {AUTHOR}\n\n"
-            "Powered by yt-dlp and FFmpeg.\n\n"
+            "Free software under the MIT License.\n"
+            "Powered by yt-dlp, FFmpeg and Deno.\n\n"
             "Please only download videos you made yourself or are allowed to "
             "download. YouTube's terms of service restrict downloading.",
         )

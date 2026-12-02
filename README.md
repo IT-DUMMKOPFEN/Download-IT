@@ -13,8 +13,16 @@ Remembers the last folder you saved to. Help › About shows the version.
 
 ## Download
 
-Ready-made programs for Windows, macOS (Apple Silicon and Intel) and Linux are on the
-[Releases page](../../releases). They are built automatically by GitHub Actions.
+Ready-made programs are on the [Releases page](../../releases):
+
+| System | File |
+|---|---|
+| Windows | `YouTube-Downloader-0.1a-windows-x64.zip` |
+| macOS (Apple Silicon) | `YouTube-Downloader-0.1a-macos-silicon.zip` |
+| Linux (AppImage) | `YouTube-Downloader-0.1a-linux-x86_64.AppImage` |
+| Linux (folder) | `YouTube-Downloader-0.1a-linux-x86_64.tar.gz` |
+
+FFmpeg and Deno are built in. They are built automatically by GitHub Actions.
 
 ## Building it yourself
 
@@ -45,3 +53,7 @@ python3 youtube_downloader.py
   Without it, fewer qualities may show up.
 - Only download videos you made yourself or are allowed to download.
   YouTube's terms of service restrict downloading.
+
+## License
+
+MIT License – see [LICENSE](LICENSE). © 2026 IT-Dummkopfen
