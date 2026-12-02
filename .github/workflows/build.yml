@@ -10,7 +10,91 @@ permissions:
   contents: write
 
 jobs:
+  # ------------------------------------------------------------------
+  # 1. A tiny FFmpeg (only MP4/WebM/MP3) per system, cached between runs
+  # ------------------------------------------------------------------
+  ffmpeg:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            name: windows-x64
+          - os: macos-latest
+            name: macos-silicon
+          - os: ubuntu-22.04
+            name: linux-x86_64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/cache@v4
+        id: cache
+        with:
+          path: ffmpeg_bin
+          key: mini-ffmpeg-${{ matrix.name }}-${{ hashFiles('packaging/build_ffmpeg.sh') }}
+
+      - name: Build (Linux)
+        if: runner.os == 'Linux' && steps.cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq libmp3lame-dev >/dev/null
+          mkdir -p lamestatic && cp /usr/lib/x86_64-linux-gnu/libmp3lame.a lamestatic/
+          EXTRA_LDFLAGS="-L$PWD/lamestatic" bash packaging/build_ffmpeg.sh ffmpeg_bin
+          if ldd ffmpeg_bin/ffmpeg | grep -qi lame; then echo "::error::LAME not static"; exit 1; fi
+
+      - name: Build (macOS)
+        if: runner.os == 'macOS' && steps.cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          brew list lame >/dev/null 2>&1 || brew install lame
+          LAME="$(brew --prefix lame)"
+          test -f "$LAME/lib/libmp3lame.a"
+          mkdir -p lamestatic && cp "$LAME/lib/libmp3lame.a" lamestatic/
+          export MACOSX_DEPLOYMENT_TARGET=11.0
+          EXTRA_CFLAGS="-I$LAME/include -mmacosx-version-min=11.0" \
+          EXTRA_LDFLAGS="-L$PWD/lamestatic -mmacosx-version-min=11.0" \
+            bash packaging/build_ffmpeg.sh ffmpeg_bin
+          otool -L ffmpeg_bin/ffmpeg
+          if otool -L ffmpeg_bin/ffmpeg | grep -qE "homebrew|lame"; then echo "::error::LAME not static"; exit 1; fi
+
+      - uses: msys2/setup-msys2@v2
+        if: runner.os == 'Windows' && steps.cache.outputs.cache-hit != 'true'
+        with:
+          msystem: MINGW64
+          update: false
+          install: >-
+            make diffutils tar xz curl
+            mingw-w64-x86_64-gcc mingw-w64-x86_64-lame
+
+      - name: Build (Windows)
+        if: runner.os == 'Windows' && steps.cache.outputs.cache-hit != 'true'
+        shell: msys2 {0}
+        run: |
+          EXE=.exe EXTRA_LDFLAGS="-static" bash packaging/build_ffmpeg.sh ffmpeg_bin
+          ldd ffmpeg_bin/ffmpeg.exe
+          if ldd ffmpeg_bin/ffmpeg.exe | grep -qi mingw; then echo "::error::not static"; exit 1; fi
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Test mini FFmpeg
+        shell: bash
+        run: |
+          python packaging/test_ffmpeg.py ffmpeg_bin
+          ls -la ffmpeg_bin
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ffmpeg-${{ matrix.name }}
+          path: ffmpeg_bin/*
+
+  # ------------------------------------------------------------------
+  # 2. The app itself
+  # ------------------------------------------------------------------
   build:
+    needs: ffmpeg
     strategy:
       fail-fast: false
       matrix:
@@ -42,74 +126,75 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install --upgrade "yt-dlp[default]" imageio-ffmpeg pyinstaller
+          pip install --upgrade "yt-dlp[default]" pyinstaller
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: ffmpeg-${{ matrix.name }}
+          path: ffmpeg_bin
 
       - name: Download Deno (JavaScript runtime for YouTube)
         run: |
+          chmod +x ffmpeg_bin/* || true
           curl -fsSL -o deno.zip "https://github.com/denoland/deno/releases/latest/download/deno-${{ matrix.deno }}.zip"
           mkdir -p deno_dl
           python -c "import zipfile; zipfile.ZipFile('deno.zip').extractall('deno_dl')"
           chmod +x deno_dl/deno* || true
           ./deno_dl/deno* --version
 
-      - name: Check bundled tools
-        run: |
-          python -c "import tkinter; print('Tk', tkinter.TkVersion)"
-          python -c "import yt_dlp; print('yt-dlp', yt_dlp.version.__version__)"
-          python -c "import imageio_ffmpeg; print('ffmpeg', imageio_ffmpeg.get_ffmpeg_exe())"
-
       - name: Build app
         run: |
           EXTRA=()
-          if [ "$RUNNER_OS" = "Windows" ]; then
-            EXTRA+=(--add-binary "deno_dl/deno.exe;deno_bin" --add-data "LICENSE;.")
-          else
-            EXTRA+=(--add-binary "deno_dl/deno:deno_bin" --add-data "LICENSE:.")
-          fi
+          if [ "$RUNNER_OS" = "Windows" ]; then S=";"; else S=":"; fi
+          for f in deno_dl/deno deno_dl/deno.exe; do [ -f "$f" ] && EXTRA+=(--add-binary "$f${S}deno_bin"); done
+          for f in ffmpeg_bin/*; do EXTRA+=(--add-binary "$f${S}ffmpeg_bin"); done
+          EXTRA+=(--add-data "LICENSE${S}.")
           python -c "import yt_dlp_ejs" >/dev/null 2>&1 && EXTRA+=(--collect-all yt_dlp_ejs)
-          MAC=()
           if [ "$RUNNER_OS" = "macOS" ]; then
-            MAC=(--osx-bundle-identifier de.itdummkopfen.youtubedownloader)
+            EXTRA+=(--osx-bundle-identifier de.itdummkopfen.youtubedownloader)
+          fi
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            EXTRA+=(--strip)
           fi
           pyinstaller --noconfirm --clean --windowed --onedir --name "YouTube-Downloader" \
-            "${MAC[@]}" --collect-submodules yt_dlp --collect-all imageio_ffmpeg "${EXTRA[@]}" \
+            --collect-submodules yt_dlp --exclude-module imageio_ffmpeg "${EXTRA[@]}" \
             youtube_downloader.py
+          # macOS: the .app is what we ship; drop the duplicate plain folder
+          if [ "$RUNNER_OS" = "macOS" ]; then rm -rf dist/YouTube-Downloader; fi
 
       - name: Verify bundled tools
         run: |
-          FF=$(find dist -type f -iname 'ffmpeg-*' | head -1)
+          FF=$(find dist -type f \( -name 'ffmpeg' -o -name 'ffmpeg.exe' \) | head -1)
+          FP=$(find dist -type f \( -name 'ffprobe' -o -name 'ffprobe.exe' \) | head -1)
           DN=$(find dist -type f \( -name 'deno' -o -name 'deno.exe' \) | head -1)
-          EJS=$(find dist -type d -name 'yt_dlp_ejs' | head -1)
           YT=$(python -c "import yt_dlp; print(yt_dlp.version.__version__)")
-          echo "::notice title=${{ matrix.name }}::yt-dlp=$YT | ffmpeg=${FF:-MISSING} | deno=${DN:-MISSING} | ejs=${EJS:-MISSING}"
-          [ -n "$FF" ] || { echo "::error::FFmpeg not bundled"; exit 1; }
+          echo "::notice title=tools ${{ matrix.name }}::yt-dlp=$YT | ffmpeg=${FF:-MISSING} | ffprobe=${FP:-MISSING} | deno=${DN:-MISSING}"
+          [ -n "$FF" ] && [ -n "$FP" ] || { echo "::error::FFmpeg not bundled"; exit 1; }
           [ -n "$DN" ] || { echo "::error::Deno not bundled"; exit 1; }
 
       - name: Size report
         run: |
           python - <<'PY'
           import os
-          root = "dist"
           sizes = {}
-          for dp, dn, fn in os.walk(root):
+          for dp, dn, fn in os.walk("dist"):
               for f in fn:
                   p = os.path.join(dp, f)
                   if not os.path.islink(p):
                       sizes[p] = os.path.getsize(p)
-          total = sum(sizes.values())
-          top = sorted(sizes.items(), key=lambda x: -x[1])[:12]
-          lines = [f"TOTAL {total/1e6:.0f} MB"] + [f"{s/1e6:6.1f} MB  {p[len(root)+1:]}" for p, s in top]
-          # group by top-level folder inside _internal / Frameworks
-          groups = {}
-          for p, s in sizes.items():
-              parts = p.split(os.sep)
-              key = next((parts[i+1] for i, x in enumerate(parts) if x in ("_internal", "Frameworks", "Resources") and i+1 < len(parts)), parts[-1])
-              groups[key] = groups.get(key, 0) + s
-          g = sorted(groups.items(), key=lambda x: -x[1])[:10]
-          lines += ["-- groups --"] + [f"{s/1e6:6.1f} MB  {k}" for k, s in g]
-          print("\n".join(lines))
-          print("::notice title=size ${{ matrix.name }}::" + " | ".join(lines).replace("\n", " "))
+          top = sorted(sizes.items(), key=lambda x: -x[1])[:6]
+          msg = f"TOTAL {sum(sizes.values())/1e6:.0f} MB | " + " | ".join(
+              f"{s/1e6:.1f} MB {os.path.basename(p)}" for p, s in top)
+          print("::notice title=size ${{ matrix.name }}::" + msg)
           PY
+
+      - name: Real download test (Linux)
+        if: runner.os == 'Linux'
+        continue-on-error: true
+        run: |
+          python packaging/test_download.py "$(dirname "$(find dist -type f -name ffmpeg | head -1)")" \
+            "$(find dist -type f -name deno | head -1)" 2>&1 | tee dl.log
+          echo "::notice title=real-download::$(tail -3 dl.log | tr '\n' ' ')"
 
       - name: Package
         run: |
@@ -118,12 +203,12 @@ jobs:
           case "$RUNNER_OS" in
             Windows)
               cp LICENSE dist/YouTube-Downloader/LICENSE.txt
-              (cd dist && 7z a -tzip "../out/$OUT.zip" YouTube-Downloader > /dev/null) ;;
+              (cd dist && 7z a -tzip -mx=9 "../out/$OUT.zip" YouTube-Downloader > /dev/null) ;;
             macOS)
               (cd dist && ditto -c -k --keepParent YouTube-Downloader.app "../out/$OUT.zip") ;;
             Linux)
               cp LICENSE dist/YouTube-Downloader/LICENSE.txt
-              (cd dist && tar -czf "../out/$OUT.tar.gz" YouTube-Downloader) ;;
+              (cd dist && tar -cf - YouTube-Downloader | xz -9 -T0 > "../out/$OUT.tar.xz") ;;
           esac
 
       - name: Build AppImage (Linux only)
@@ -137,24 +222,17 @@ jobs:
           cp packaging/youtube-downloader.desktop "$APPDIR/usr/share/applications/"
           cp packaging/youtube-downloader.svg "$APPDIR/youtube-downloader.svg"
           cp packaging/youtube-downloader.svg "$APPDIR/usr/share/icons/hicolor/scalable/apps/"
-          ln -s youtube-downloader.svg "$APPDIR/.DirIcon"
-          cat > "$APPDIR/AppRun" <<'EOF'
-          #!/bin/sh
-          HERE="$(dirname "$(readlink -f "$0")")"
-          exec "$HERE/usr/lib/YouTube-Downloader/YouTube-Downloader" "$@"
-          EOF
-          sed -i 's/^          //' "$APPDIR/AppRun"
+          printf '#!/bin/sh\nHERE="$(dirname "$(readlink -f "$0")")"\nexec "$HERE/usr/lib/YouTube-Downloader/YouTube-Downloader" "$@"\n' > "$APPDIR/AppRun"
           chmod +x "$APPDIR/AppRun"
           desktop-file-validate "$APPDIR/youtube-downloader.desktop"
           curl -fsSL -o appimagetool https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
           chmod +x appimagetool
-          ARCH=x86_64 ./appimagetool --appimage-extract-and-run "$APPDIR" \
-            "out/YouTube-Downloader-${VERSION}-linux-x86_64.AppImage"
-          # quick check that the AppImage contains the program and Deno
+          ARCH=x86_64 ./appimagetool --appimage-extract-and-run \
+            "$APPDIR" "out/YouTube-Downloader-${VERSION}-linux-x86_64.AppImage"
           ./out/*.AppImage --appimage-extract >/dev/null
           test -x squashfs-root/usr/lib/YouTube-Downloader/YouTube-Downloader
           test -x squashfs-root/usr/lib/YouTube-Downloader/_internal/deno_bin/deno
-          echo "::notice title=appimage::$(ls -la out/*.AppImage)"
+          test -x squashfs-root/usr/lib/YouTube-Downloader/_internal/ffmpeg_bin/ffmpeg
 
       - name: Smoke test (Linux)
         if: runner.os == 'Linux'
@@ -162,17 +240,22 @@ jobs:
           sudo apt-get install -y -qq xvfb >/dev/null
           rc=0
           xvfb-run -a timeout 15 dist/YouTube-Downloader/YouTube-Downloader || rc=$?
-          # 124 = still running after 15 s, i.e. the window opened without crashing
           [ "$rc" = "124" ] || { echo "::error::App exited early with code $rc"; exit 1; }
           echo "::notice title=smoke-test::window opened and stayed up"
 
-      - run: ls -la out
+      - name: Download sizes
+        run: |
+          ls -la out
+          echo "::notice title=files ${{ matrix.name }}::$(cd out && for f in *; do printf '%s %s MB | ' "$f" "$(( $(wc -c < "$f") / 1048576 ))"; done)"
 
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.name }}
           path: out/*
 
+  # ------------------------------------------------------------------
+  # 3. Publish the release
+  # ------------------------------------------------------------------
   release:
     if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
     needs: build
@@ -185,6 +268,8 @@ jobs:
         with:
           path: out
           merge-multiple: true
+      - name: Keep only the app downloads
+        run: rm -f out/ffmpeg* out/ffprobe*; ls -la out
       - name: Remove old files from this release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -211,7 +296,7 @@ jobs:
             | Windows | `…-windows-x64.zip` | Unzip, open the folder, start `YouTube-Downloader.exe` |
             | macOS (Apple Silicon) | `…-macos-silicon.zip` | Unzip, then right-click the app › Open (not signed by Apple) |
             | Linux (AppImage) | `…-linux-x86_64.AppImage` | `chmod +x` the file, then double-click or run it |
-            | Linux (folder) | `…-linux-x86_64.tar.gz` | `tar -xzf` it, then run `YouTube-Downloader/YouTube-Downloader` |
+            | Linux (folder) | `…-linux-x86_64.tar.xz` | `tar -xf` it, then run `YouTube-Downloader/YouTube-Downloader` |
 
             FFmpeg and Deno are built in – nothing else to install.
 

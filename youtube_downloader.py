@@ -52,8 +52,20 @@ def _make_executable(path):
     return path
 
 
+def _bundle_dirs():
+    return [d for d in (getattr(sys, "_MEIPASS", None),
+                        os.path.dirname(os.path.abspath(sys.executable)),
+                        os.path.dirname(os.path.abspath(__file__))) if d]
+
+
 def find_ffmpeg():
-    """System FFmpeg first, otherwise the copy shipped with imageio-ffmpeg."""
+    """The small FFmpeg bundled with the app first, then an installed one."""
+    exe = ".exe" if os.name == "nt" else ""
+    for base in _bundle_dirs():
+        candidate = os.path.join(base, "ffmpeg_bin", "ffmpeg" + exe)
+        if os.path.isfile(candidate):
+            _make_executable(os.path.join(base, "ffmpeg_bin", "ffprobe" + exe))
+            return _make_executable(candidate)
     path = shutil.which("ffmpeg")
     if path:
         return path
@@ -68,10 +80,7 @@ def find_deno():
     """Deno is the JavaScript runtime yt-dlp needs for full YouTube support."""
     names = ("deno.exe", "deno") if os.name == "nt" else ("deno",)
     # 1. the copy bundled into the packaged app
-    bundle_dirs = [getattr(sys, "_MEIPASS", None),
-                   os.path.dirname(os.path.abspath(sys.executable)),
-                   os.path.dirname(os.path.abspath(__file__))]
-    for base in filter(None, bundle_dirs):
+    for base in _bundle_dirs():
         for name in names:
             candidate = os.path.join(base, "deno_bin", name)
             if os.path.isfile(candidate):
@@ -122,7 +131,10 @@ def base_options(logger):
     }
     ffmpeg = find_ffmpeg()
     if ffmpeg:
-        opts["ffmpeg_location"] = ffmpeg
+        folder = os.path.dirname(ffmpeg)
+        has_probe = any(os.path.isfile(os.path.join(folder, n)) for n in ("ffprobe", "ffprobe.exe"))
+        # a folder lets yt-dlp find ffmpeg *and* ffprobe
+        opts["ffmpeg_location"] = folder if has_probe else ffmpeg
     deno = find_deno()
     if deno:
         opts["js_runtimes"] = {"deno": {"path": deno}}
