@@ -79,7 +79,7 @@ jobs:
         shell: bash
         run: |
           if [ "$RUNNER_OS" = "Linux" ]; then
-            sudo apt-get install -y -qq ffmpeg >/dev/null
+            sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
             python packaging/test_ffmpeg.py ffmpeg_bin /usr/bin/ffmpeg | tee t.log
             echo "::notice title=ffmpeg-test::$(tail -1 t.log)"
           else

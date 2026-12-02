@@ -18,7 +18,10 @@ ffprobe = os.path.join(bindir, "ffprobe" + exe)
 
 def run(*args):
     print("+", " ".join(args))
-    subprocess.run(args, check=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    r = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    if r.returncode:
+        print(r.stdout)
+        raise SystemExit(f"FAILED ({r.returncode}): {' '.join(args)}")
 
 
 with tempfile.TemporaryDirectory() as tmp:
