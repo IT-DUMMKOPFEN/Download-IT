@@ -45,3 +45,40 @@ with tempfile.TemporaryDirectory() as tmp:
         assert os.path.getsize(path) > 1000, path
 
 print("mini FFmpeg OK")
+
+# ---------------------------------------------------------------------------
+# Optional: YouTube-like files made with a full FFmpeg (2nd argument), then
+# merged / converted by the mini FFmpeg exactly the way yt-dlp does it.
+# ---------------------------------------------------------------------------
+if len(sys.argv) > 2:
+    full = sys.argv[2]
+    with tempfile.TemporaryDirectory() as tmp:
+        def t(name):
+            return os.path.join(tmp, name)
+
+        src = ["-f", "lavfi", "-i", "testsrc=size=320x240:rate=25:duration=2"]
+        snd = ["-f", "lavfi", "-i", "sine=frequency=440:duration=2"]
+        run(full, "-y", "-loglevel", "error", *src, "-c:v", "libx264", "-pix_fmt", "yuv420p", t("v_h264.mp4"))
+        run(full, "-y", "-loglevel", "error", *src, "-c:v", "libvpx-vp9", "-b:v", "200k", t("v_vp9.webm"))
+        run(full, "-y", "-loglevel", "error", *src, "-c:v", "libaom-av1", "-cpu-used", "8", "-b:v", "100k",
+            t("v_av1.mp4"))
+        run(full, "-y", "-loglevel", "error", *snd, "-c:a", "aac", t("a.m4a"))
+        run(full, "-y", "-loglevel", "error", *snd, "-c:a", "libopus", t("a_opus.webm"))
+
+        for video in ("v_h264.mp4", "v_vp9.webm", "v_av1.mp4"):
+            for audio in ("a.m4a", "a_opus.webm"):
+                out = t(f"merged_{video}_{audio}.mp4")
+                run(ffmpeg, "-y", "-loglevel", "error", "-i", "file:" + t(video), "-i", "file:" + t(audio),
+                    "-c", "copy", "-map", "0:v:0", "-map", "1:a:0", "-movflags", "+faststart", "file:" + out)
+                probe = subprocess.run([ffprobe, "-loglevel", "error", "-show_entries", "stream=codec_type",
+                                        "-of", "csv=p=0", out], check=True, capture_output=True, text=True)
+                kinds = sorted(probe.stdout.split())
+                assert kinds == ["audio", "video"], (out, kinds)
+
+        for audio in ("a.m4a", "a_opus.webm"):
+            out = t(f"{audio}.mp3")
+            run(ffmpeg, "-y", "-loglevel", "error", "-i", "file:" + t(audio), "-vn", "-acodec", "libmp3lame",
+                "-b:a", "192k", "file:" + out)
+            assert os.path.getsize(out) > 1000
+
+    print("YouTube-style merge + MP3 OK (H.264/VP9/AV1 x AAC/Opus)")

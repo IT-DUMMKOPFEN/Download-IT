@@ -78,7 +78,13 @@ jobs:
       - name: Test mini FFmpeg
         shell: bash
         run: |
-          python packaging/test_ffmpeg.py ffmpeg_bin
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            sudo apt-get install -y -qq ffmpeg >/dev/null
+            python packaging/test_ffmpeg.py ffmpeg_bin /usr/bin/ffmpeg | tee t.log
+            echo "::notice title=ffmpeg-test::$(tail -1 t.log)"
+          else
+            python packaging/test_ffmpeg.py ffmpeg_bin
+          fi
           ls -la ffmpeg_bin
 
       - uses: actions/upload-artifact@v4
