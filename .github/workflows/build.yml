@@ -47,33 +47,29 @@ jobs:
         if: runner.os == 'macOS' && steps.cache.outputs.cache-hit != 'true'
         shell: bash
         run: |
-          brew list lame >/dev/null 2>&1 || brew install lame
-          LAME="$(brew --prefix lame)"
-          test -f "$LAME/lib/libmp3lame.a"
-          mkdir -p lamestatic && cp "$LAME/lib/libmp3lame.a" lamestatic/
           export MACOSX_DEPLOYMENT_TARGET=11.0
-          EXTRA_CFLAGS="-I$LAME/include -mmacosx-version-min=11.0" \
-          EXTRA_LDFLAGS="-L$PWD/lamestatic -mmacosx-version-min=11.0" \
+          BUILD_LAME=1 LAME_CONFIGURE="--build=aarch64-apple-darwin --host=aarch64-apple-darwin" \
+          EXTRA_CFLAGS="-mmacosx-version-min=11.0" EXTRA_LDFLAGS="-mmacosx-version-min=11.0" \
             bash packaging/build_ffmpeg.sh ffmpeg_bin
           otool -L ffmpeg_bin/ffmpeg
-          if otool -L ffmpeg_bin/ffmpeg | grep -qE "homebrew|lame"; then echo "::error::LAME not static"; exit 1; fi
+          if otool -L ffmpeg_bin/ffmpeg | grep -qE "homebrew|lame"; then echo "::error::not static"; exit 1; fi
 
       - uses: msys2/setup-msys2@v2
         if: runner.os == 'Windows' && steps.cache.outputs.cache-hit != 'true'
         with:
-          msystem: MINGW64
+          msystem: UCRT64
           update: false
           install: >-
             make diffutils tar xz curl
-            mingw-w64-x86_64-gcc mingw-w64-x86_64-lame
+            mingw-w64-ucrt-x86_64-gcc
 
       - name: Build (Windows)
         if: runner.os == 'Windows' && steps.cache.outputs.cache-hit != 'true'
         shell: msys2 {0}
         run: |
-          EXE=.exe EXTRA_LDFLAGS="-static" bash packaging/build_ffmpeg.sh ffmpeg_bin
+          BUILD_LAME=1 EXE=.exe EXTRA_LDFLAGS="-static" bash packaging/build_ffmpeg.sh ffmpeg_bin
           ldd ffmpeg_bin/ffmpeg.exe
-          if ldd ffmpeg_bin/ffmpeg.exe | grep -qi mingw; then echo "::error::not static"; exit 1; fi
+          if ldd ffmpeg_bin/ffmpeg.exe | grep -qi ucrt64; then echo "::error::not static"; exit 1; fi
 
       - uses: actions/setup-python@v5
         with:

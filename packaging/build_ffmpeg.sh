@@ -15,6 +15,24 @@ EXE="${EXE:-}"
 WORK="$(pwd)/ffmpeg-build"
 mkdir -p "$WORK" && cd "$WORK"
 
+# Optional: build LAME (MP3 encoder) ourselves as a static library
+if [ "${BUILD_LAME:-0}" = "1" ]; then
+  LAME_VERSION=3.100
+  curl -fsSL --retry 5 -o lame.tar.gz \
+    "https://downloads.sourceforge.net/project/lame/lame/${LAME_VERSION}/lame-${LAME_VERSION}.tar.gz"
+  tar xzf lame.tar.gz
+  (
+    cd "lame-${LAME_VERSION}"
+    ./configure --prefix="$WORK/lame" --disable-shared --enable-static \
+      --disable-frontend --disable-decoder --disable-dependency-tracking ${LAME_CONFIGURE:-} \
+      CFLAGS="-O2 ${EXTRA_CFLAGS:-}"
+    make -j"$(nproc 2>/dev/null || sysctl -n hw.ncpu)"
+    make install
+  )
+  EXTRA_CFLAGS="-I$WORK/lame/include ${EXTRA_CFLAGS:-}"
+  EXTRA_LDFLAGS="-L$WORK/lame/lib ${EXTRA_LDFLAGS:-}"
+fi
+
 curl -fsSL -o ffmpeg.tar.xz "https://ffmpeg.org/releases/ffmpeg-${FFMPEG_VERSION}.tar.xz"
 tar xf ffmpeg.tar.xz
 cd "ffmpeg-${FFMPEG_VERSION}"
