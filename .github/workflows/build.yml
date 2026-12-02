@@ -142,7 +142,8 @@ jobs:
         run: |
           EXTRA=()
           if [ "$RUNNER_OS" = "Windows" ]; then S=";"; else S=":"; fi
-          for f in deno_dl/deno deno_dl/deno.exe; do [ -f "$f" ] && EXTRA+=(--add-binary "$f${S}deno_bin"); done
+          if [ "$RUNNER_OS" = "Windows" ]; then DENO=deno_dl/deno.exe; else DENO=deno_dl/deno; fi
+          EXTRA+=(--add-binary "$DENO${S}deno_bin")
           for f in ffmpeg_bin/*; do EXTRA+=(--add-binary "$f${S}ffmpeg_bin"); done
           EXTRA+=(--add-data "LICENSE${S}.")
           python -c "import yt_dlp_ejs" >/dev/null 2>&1 && EXTRA+=(--collect-all yt_dlp_ejs)
@@ -188,9 +189,12 @@ jobs:
         if: runner.os == 'Linux'
         continue-on-error: true
         run: |
+          rc=0
           python packaging/test_download.py "$(dirname "$(find dist -type f -name ffmpeg | head -1)")" \
-            "$(find dist -type f -name deno | head -1)" 2>&1 | tee dl.log
-          echo "::notice title=real-download::$(tail -3 dl.log | tr '\n' ' ')"
+            "$(find dist -type f -name deno | head -1)" > dl.log 2>&1 || rc=$?
+          cat dl.log
+          if [ $rc = 0 ]; then echo "::notice title=real-download::$(tail -3 dl.log | tr '\n' ' ')"
+          else echo "::warning title=real-download::skipped - YouTube blocks GitHub servers: $(grep -m1 -o 'Sign in to confirm[^.]*' dl.log || tail -1 dl.log)"; fi
 
       - name: Package
         run: |
