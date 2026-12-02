@@ -20,11 +20,15 @@ Ready-made programs are on the [Releases page](../../releases):
 | Windows | `YouTube-Downloader-0.1a-windows-x64.zip` |
 | macOS (Apple Silicon) | `YouTube-Downloader-0.1a-macos-silicon.zip` |
 | Linux (AppImage) | `YouTube-Downloader-0.1a-linux-x86_64.AppImage` |
-| Linux (folder) | `YouTube-Downloader-0.1a-linux-x86_64.tar.gz` |
+| Linux (folder) | `YouTube-Downloader-0.1a-linux-x86_64.tar.xz` |
 
-FFmpeg and Deno are built in. They are built automatically by GitHub Actions.
+FFmpeg and Deno are built in. Everything is built automatically by GitHub Actions,
+including a tiny FFmpeg that only knows MP4, WebM and MP3 (see `packaging/build_ffmpeg.sh`).
 
 ## Building it yourself
+
+Note: the local build scripts use the full FFmpeg from `imageio-ffmpeg`, so
+their result is bigger than the official downloads.
 
 Each program has to be built on the system it is meant for. Every build script
 downloads what it needs (yt-dlp, FFmpeg, Deno, PyInstaller) into a local
