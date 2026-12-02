@@ -85,6 +85,32 @@ jobs:
           [ -n "$FF" ] || { echo "::error::FFmpeg not bundled"; exit 1; }
           [ -n "$DN" ] || { echo "::error::Deno not bundled"; exit 1; }
 
+      - name: Size report
+        run: |
+          python - <<'PY'
+          import os
+          root = "dist"
+          sizes = {}
+          for dp, dn, fn in os.walk(root):
+              for f in fn:
+                  p = os.path.join(dp, f)
+                  if not os.path.islink(p):
+                      sizes[p] = os.path.getsize(p)
+          total = sum(sizes.values())
+          top = sorted(sizes.items(), key=lambda x: -x[1])[:12]
+          lines = [f"TOTAL {total/1e6:.0f} MB"] + [f"{s/1e6:6.1f} MB  {p[len(root)+1:]}" for p, s in top]
+          # group by top-level folder inside _internal / Frameworks
+          groups = {}
+          for p, s in sizes.items():
+              parts = p.split(os.sep)
+              key = next((parts[i+1] for i, x in enumerate(parts) if x in ("_internal", "Frameworks", "Resources") and i+1 < len(parts)), parts[-1])
+              groups[key] = groups.get(key, 0) + s
+          g = sorted(groups.items(), key=lambda x: -x[1])[:10]
+          lines += ["-- groups --"] + [f"{s/1e6:6.1f} MB  {k}" for k, s in g]
+          print("\n".join(lines))
+          print("::notice title=size ${{ matrix.name }}::" + " | ".join(lines).replace("\n", " "))
+          PY
+
       - name: Package
         run: |
           OUT="YouTube-Downloader-${VERSION}-${{ matrix.name }}"
