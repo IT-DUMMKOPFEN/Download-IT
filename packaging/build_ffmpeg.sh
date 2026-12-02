@@ -46,7 +46,7 @@ cd "ffmpeg-${FFMPEG_VERSION}"
   --enable-protocol=file,pipe \
   --enable-demuxer=mov,matroska,mp3,aac,ogg,mpegts,wav,flac \
   --enable-muxer=mp4,ipod,mov,mp3,matroska,webm,adts,ogg,opus \
-  --enable-decoder=aac,aac_latm,opus,vorbis,mp3,mp3float,flac,pcm_s16le \
+  --enable-decoder=aac,aac_latm,opus,vorbis,mp3,mp3float,flac,pcm_s16le,h264,hevc,vp8,vp9,av1 \
   --enable-encoder=libmp3lame \
   --enable-parsers --enable-bsfs \
   --enable-filter=abuffer,abuffersink,buffer,buffersink,aresample,aformat,anull,null,format,atrim,trim \

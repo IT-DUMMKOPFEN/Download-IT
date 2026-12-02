@@ -74,7 +74,9 @@ if len(sys.argv) > 2:
                 run(ffmpeg, "-y", "-loglevel", "error", "-i", "file:" + t(video), "-i", "file:" + t(audio),
                     "-c", "copy", "-map", "0:v:0", "-map", "1:a:0", "-movflags", "+faststart", "file:" + out)
                 probe = subprocess.run([ffprobe, "-loglevel", "error", "-show_entries", "stream=codec_type",
-                                        "-of", "csv=p=0", out], check=True, capture_output=True, text=True)
+                                        "-of", "csv=p=0", out], capture_output=True, text=True)
+                if probe.returncode:
+                    raise SystemExit(f"ffprobe failed on {out}:\n{probe.stderr}")
                 kinds = sorted(probe.stdout.split())
                 assert kinds == ["audio", "video"], (out, kinds)
 
