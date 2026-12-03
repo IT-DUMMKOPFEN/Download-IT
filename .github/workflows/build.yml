@@ -82,6 +82,8 @@ jobs:
             sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
             python packaging/test_ffmpeg.py ffmpeg_bin /usr/bin/ffmpeg | tee t.log
             echo "::notice title=ffmpeg-test::$(tail -1 t.log)"
+            python packaging/test_live.py ffmpeg_bin/ffmpeg /usr/bin/ffmpeg | tee l.log
+            echo "::notice title=live-test (mini FFmpeg)::$(grep -E '^(stopped|mp4|mp3|ended)' l.log | tr '\n' ' ')"
           else
             python packaging/test_ffmpeg.py ffmpeg_bin
           fi
@@ -190,6 +192,15 @@ jobs:
               f"{s/1e6:.1f} MB {os.path.basename(p)}" for p, s in top)
           print("::notice title=size ${{ matrix.name }}::" + msg)
           PY
+
+      - name: App logic + live recording test with yt-dlp (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
+          python -c "import youtube_downloader as a; assert a.yt_dlp and a.YtRequest; print('imports ok')"
+          python packaging/test_logic.py | tail -1
+          python packaging/test_live.py "$(find dist -type f -name ffmpeg | head -1)" /usr/bin/ffmpeg | tee l2.log
+          echo "::notice title=live-test (app bundle + yt-dlp)::$(grep -E '^(fetching|stopped|ended)' l2.log | tr '\n' ' ')"
 
       - name: Real download test (Linux)
         if: runner.os == 'Linux'

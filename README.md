@@ -9,7 +9,18 @@ A deliberately simple YouTube downloader for Windows, macOS and Linux.
 3. Pick a quality (or **Audio only – MP3**)
 4. Click **Download…**, choose where to save, done
 
-Remembers the last folder you saved to. Help › About shows the version.
+**Show all streams** lists every single stream YouTube offers – each resolution,
+frame rate and codec (H.264, VP9, AV1, HDR), every sound track (AAC, Opus, other
+languages) with bitrate and size. Video-only streams get the best sound added
+automatically (switch it off with **Add sound to video-only streams**).
+
+**Live streams:** paste the link of a running live stream, pick a quality and
+click **● Start recording**. Click **■ Stop recording** whenever you like – the
+recording is saved as MP4 (or MP3 for sound only). If the stream ends by itself,
+the recording is saved automatically. Recording starts at the current moment.
+
+Normal downloads can be stopped with **■ Cancel**. The app remembers the last
+folder you saved to. Help › About shows the version.
 
 ## Download
 
