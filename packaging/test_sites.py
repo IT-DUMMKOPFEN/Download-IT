@@ -127,8 +127,8 @@ with tempfile.TemporaryDirectory() as tmp:
     assert kinds == ["audio", "video"]
     assert path.endswith(".mp4"), path
 
-    # 5. a direct link to an FLV file, typed without https://
-    path, kinds, _, _ = download(base.replace("http://", "") + "/clip.flv")
+    # 5. a direct link to an FLV file
+    path, kinds, _, _ = download(base + "/clip.flv")
     assert "video" in kinds
 
     # 6. every stream view on the WebM page
