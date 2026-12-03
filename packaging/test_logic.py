@@ -112,6 +112,8 @@ print([x["label"] for x in c])
 assert c[0]["kind"] == "video" and c[0]["selector"] == "bv*+ba/b" and c[0]["ext"] == "mp4"
 assert c[1]["kind"] == "audio"
 assert app.build_all_choices(SITE)[0]["selector"] == "0"
+print(app.build_all_choices(SITE)[0]["label"])
+assert app.build_all_choices(SITE)[0]["label"].startswith("Video        –      with sound")
 
 TV = {"title": "News", "formats": [   # HLS of a TV station: heights, codecs unknown
     {"format_id": "hls-500", "ext": "mp4", "protocol": "m3u8_native", "url": "u", "height": 360, "tbr": 500},

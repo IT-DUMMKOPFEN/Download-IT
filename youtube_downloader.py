@@ -226,7 +226,7 @@ def _codec_name(raw, table):
     for key, name in table:
         if raw.startswith(key):
             return name
-    return raw.split(".")[0].upper() if raw and raw != "none" else "?"
+    return raw.split(".")[0].upper() if raw and raw != "none" else "–"
 
 
 def _usable(f):
@@ -247,6 +247,8 @@ def _is_hls(f):
 def _quality_name(f):
     width, height = f.get("width"), f.get("height") or 0
     label_px = min(width, height) if width and height else height   # vertical videos
+    if not label_px:
+        return "Video", None
     fps = f.get("fps") or 0
     name = f"{label_px}p" + ("60" if fps >= 50 else "")
     return name, QUALITY_NAMES.get(label_px)
@@ -334,7 +336,7 @@ def describe_stream(f, add_sound=False):
     """One fixed-width line describing a single stream."""
     has_v, has_a = _has_video(f), _has_audio(f)
     ext = "MP4" if add_sound else (f.get("ext") or "?").upper()
-    size = human_size(_size_of(f)).replace("size unknown", "?")
+    size = human_size(_size_of(f)).replace("size unknown", "")
     fid = f"[{f.get('format_id')}]"
     lang = f.get("language") or ""
     note = (f.get("format_note") or "")
@@ -349,7 +351,9 @@ def describe_stream(f, add_sound=False):
         if (f.get("dynamic_range") or "SDR") != "SDR":
             name += " HDR"
         vcodec = _codec_name(f.get("vcodec"), VIDEO_CODECS)
-        if has_a:
+        if has_a and not f.get("acodec"):
+            what = "with sound"            # the website doesn't say which
+        elif has_a:
             what = f"+ {_codec_name(f.get('acodec'), AUDIO_CODECS)} sound"
         elif add_sound:
             what = "+ best sound"
