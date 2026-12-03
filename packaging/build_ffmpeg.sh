@@ -3,7 +3,8 @@
 # YouTube Downloader needs:
 #   - join video + sound into MP4 (copy only, no re-encoding)
 #   - turn the sound into MP3 (LAME)
-#   - the small fix-ups yt-dlp does on MP4/M4A/WebM/TS files
+#   - the small fix-ups yt-dlp does on MP4/M4A/WebM/TS/FLV files
+#   - sound from other websites (AC-3, E-AC-3, MP2) to MP3
 #
 # Usage: build_ffmpeg.sh <output-dir>
 # Optional env: EXTRA_CFLAGS, EXTRA_LDFLAGS, EXE (".exe" on Windows)
@@ -44,9 +45,9 @@ cd "ffmpeg-${FFMPEG_VERSION}"
   --enable-static --disable-shared --enable-small \
   --enable-libmp3lame \
   --enable-protocol=file,pipe \
-  --enable-demuxer=mov,matroska,mp3,aac,ogg,mpegts,wav,flac \
+  --enable-demuxer=mov,matroska,mp3,aac,ogg,mpegts,wav,flac,flv \
   --enable-muxer=mp4,ipod,mov,mp3,matroska,webm,adts,ogg,opus \
-  --enable-decoder=aac,aac_latm,opus,vorbis,mp3,mp3float,flac,pcm_s16le,h264,hevc,vp8,vp9,av1 \
+  --enable-decoder=aac,aac_latm,opus,vorbis,mp3,mp3float,mp2,mp2float,ac3,eac3,flac,pcm_s16le,h264,hevc,vp8,vp9,av1 \
   --enable-encoder=libmp3lame \
   --enable-parsers --enable-bsfs \
   --enable-filter=abuffer,abuffersink,buffer,buffersink,aresample,aformat,anull,null,format,atrim,trim \

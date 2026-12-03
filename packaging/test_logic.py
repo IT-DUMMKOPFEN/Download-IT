@@ -97,4 +97,59 @@ with tempfile.TemporaryDirectory() as tmp:
     left = sorted(os.listdir(tmp))
     assert left == sorted(os.path.basename(p) for p in keep), left
 
+# ---- other websites -----------------------------------------------------
+N = app.normalize_url
+assert N("https://vimeo.com/123") == "https://vimeo.com/123"
+assert N("www.zdf.de/video") == "https://www.zdf.de/video"
+assert N("youtu.be/abc") == "https://youtu.be/abc"
+assert N("  <https://x.org/a>  ") == "https://x.org/a"
+assert N("hello world") is None and N("ftp://x.org/f") is None and N("nolink") is None
+
+SITE = {"title": "Clip", "extractor_key": "Generic", "formats": [      # a site that says nothing
+    {"format_id": "0", "ext": "mp4", "url": "https://x/clip.mp4"}]}
+c = app.build_choices(SITE)
+print([x["label"] for x in c])
+assert c[0]["kind"] == "video" and c[0]["selector"] == "bv*+ba/b" and c[0]["ext"] == "mp4"
+assert c[1]["kind"] == "audio"
+assert app.build_all_choices(SITE)[0]["selector"] == "0"
+
+TV = {"title": "News", "formats": [   # HLS of a TV station: heights, codecs unknown
+    {"format_id": "hls-500", "ext": "mp4", "protocol": "m3u8_native", "url": "u", "height": 360, "tbr": 500},
+    {"format_id": "hls-2000", "ext": "mp4", "protocol": "m3u8_native", "url": "u", "height": 720, "tbr": 2000}]}
+c = app.build_choices(TV)
+assert [x["height"] for x in c if x["kind"] == "video"] == [720, 360]
+
+MUSIC = {"title": "Song", "formats": [
+    {"format_id": "mp3-128", "ext": "mp3", "vcodec": "none", "acodec": "mp3", "abr": 128, "url": "u"},
+    {"format_id": "opus", "ext": "opus", "vcodec": "none", "acodec": "opus", "abr": 64, "url": "u"}]}
+c = app.build_choices(MUSIC)
+print([x["label"] for x in c])
+assert [x["kind"] for x in c] == ["audio", "stream"] and c[1]["ext"] == "mp3"
+
+E = app.friendly_error
+assert "logged-in" in E("ERROR: [instagram] x: This content is only available for registered users")
+assert "logged-in" in E("ERROR: [vimeo] 1: Use --cookies-from-browser or --cookies for the authentication")
+assert "No video was found" in E("ERROR: Unsupported URL: https://example.com/")
+assert "DRM" in E("ERROR: [x] This video is DRM protected")
+assert "Firefox" in E("ERROR: could not find firefox cookies database", browser="firefox")
+assert "blocked in your country" in E("ERROR: The uploader has not made this video available in your country")
+
+pl = app.parse_media_playlist("""#EXTM3U
+#EXT-X-TARGETDURATION:6
+#EXT-X-MEDIA-SEQUENCE:40
+#EXT-X-KEY:METHOD=AES-128,URI="https://k/key",IV=0x0000000000000000000000000000000A
+#EXTINF:6.0,
+a.ts
+#EXT-X-KEY:METHOD=NONE
+#EXTINF:6.0,
+b.ts
+""", "https://cdn/x/live.m3u8")
+assert pl["segments"][0] == (40, "https://cdn/x/a.ts", 6.0, ("https://k/key", (10).to_bytes(16, "big")))
+assert pl["segments"][1] == (41, "https://cdn/x/b.ts", 6.0, None)
+try:
+    app.parse_media_playlist('#EXT-X-KEY:METHOD=SAMPLE-AES,URI="skd://x"\n', "https://x/")
+    raise AssertionError
+except RuntimeError as exc:
+    assert "DRM" in str(exc)
+
 print("\nlogic OK")

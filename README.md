@@ -2,9 +2,10 @@
 
 by **IT-Dummkopfen**
 
-A deliberately simple YouTube downloader for Windows, macOS and Linux.
+A deliberately simple video downloader for Windows, macOS and Linux –
+for YouTube and many other websites.
 
-1. Paste the YouTube link (or click **Paste**)
+1. Paste the link (or click **Paste**) – YouTube or any other page with a video
 2. Click **Check video** – the app lists every available quality with its approximate size
 3. Pick a quality (or **Audio only – MP3**)
 4. Click **Download…**, choose where to save, done
@@ -18,6 +19,13 @@ automatically (switch it off with **Add sound to video-only streams**).
 click **● Start recording**. Click **■ Stop recording** whenever you like – the
 recording is saved as MP4 (or MP3 for sound only). If the stream ends by itself,
 the recording is saved automatically. Recording starts at the current moment.
+
+**Other websites:** thanks to yt-dlp the app knows well over a thousand video
+websites (Vimeo, Dailymotion, Twitch, ARD/ZDF Mediathek, arte, X/Twitter,
+Reddit, SoundCloud, Bandcamp, …) and looks for a video in any other page.
+For websites that only show videos to logged-in users, log in there in your
+browser and pick it under **Settings › Use login from browser** (Firefox works
+best). Copy-protected (DRM) videos, e.g. from Netflix, can't be downloaded.
 
 Normal downloads can be stopped with **■ Cancel**. The app remembers the last
 folder you saved to. Help › About shows the version.
@@ -67,7 +75,7 @@ python3 youtube_downloader.py
 - Deno is the JavaScript runtime yt-dlp needs for full YouTube support.
   Without it, fewer qualities may show up.
 - Only download videos you made yourself or are allowed to download.
-  YouTube's terms of service restrict downloading.
+  Many websites' terms of service restrict downloading.
 
 ## License
 

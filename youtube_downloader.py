@@ -3,7 +3,7 @@
 YouTube Downloader 0.1a
 by IT-Dummkopfen
 
-A deliberately simple YouTube downloader:
+A deliberately simple video downloader for YouTube and 1000+ other websites:
   1. paste a link, 2. check the video, 3. pick a quality (or any single stream),
   4. choose where to save.
 Live streams can be recorded with a Start and a Stop button.
@@ -134,14 +134,22 @@ class _QuietLogger:
         self.last_error = str(msg)
 
 
-def base_options(logger):
+BROWSERS = (("None", None), ("Firefox", "firefox"), ("Chrome", "chrome"), ("Edge", "edge"),
+            ("Safari", "safari"), ("Brave", "brave"), ("Opera", "opera"),
+            ("Vivaldi", "vivaldi"), ("Chromium", "chromium"))
+
+
+def base_options(logger, browser=None):
     opts = {
         "quiet": True,
         "no_warnings": True,
         "noprogress": True,
         "noplaylist": True,      # a playlist link downloads just the one video
+        "playlist_items": "1",   # pages with several videos: take the first
         "logger": logger,
     }
+    if browser:
+        opts["cookiesfrombrowser"] = (browser,)
     ffmpeg = find_ffmpeg()
     if ffmpeg:
         folder = os.path.dirname(ffmpeg)
@@ -193,12 +201,24 @@ def _size_of(fmt):
     return fmt.get("filesize") or fmt.get("filesize_approx") or 0
 
 
+AUDIO_EXTS = {"m4a", "mp3", "opus", "ogg", "oga", "aac", "wav", "flac", "weba", "mka"}
+
+
 def _has_video(f):
-    return f.get("vcodec") not in (None, "none")
+    vcodec = f.get("vcodec")
+    if vcodec == "none":
+        return False
+    if vcodec:
+        return True
+    # unknown (many websites don't say): guess from size and file type
+    return bool(f.get("height") or f.get("width")) or f.get("ext") not in AUDIO_EXTS
 
 
 def _has_audio(f):
-    return f.get("acodec") not in (None, "none")
+    acodec = f.get("acodec")
+    if acodec == "none":
+        return False
+    return True    # known codec, or unknown (then usually it has sound)
 
 
 def _codec_name(raw, table):
@@ -213,10 +233,7 @@ def _usable(f):
     """Real media streams only (no storyboards / thumbnails)."""
     if f.get("ext") == "mhtml" or "storyboard" in (f.get("format_note") or "").lower():
         return False
-    if not _has_video(f) and not _has_audio(f):
-        # some sites don't say; keep it if it has a resolution or bitrate
-        return bool(f.get("height") or f.get("tbr"))
-    return True
+    return bool(f.get("url") or f.get("fragments") or f.get("manifest_url") or f.get("format_id"))
 
 
 def _is_live(info):
@@ -282,12 +299,33 @@ def build_choices(info):
             "height": height,
         })
 
-    if best_audio or choices:
+    has_any_video = any(_has_video(f) for f in formats)
+    if not choices and has_any_video:
+        # the site doesn't tell the resolution: offer its best
+        best = formats[-1]          # yt-dlp sorts worst -> best
+        choices.append({
+            "label": f"Video  –  best quality  –  {human_size(_size_of(best))}",
+            "selector": "bv*+ba/b",
+            "kind": "video",
+            "ext": (best.get("ext") or "mp4") if _has_audio(best) else "mp4",
+            "height": 0,
+        })
+
+    if best_audio or formats:
         choices.append({
             "label": f"Audio only  –  MP3  –  {human_size(_size_of(best_audio))}",
             "selector": "ba/b",
             "kind": "audio",
             "ext": "mp3",
+        })
+    if not has_any_video and formats:
+        src = best_audio or formats[-1]
+        ext = src.get("ext") or "m4a"
+        choices.append({
+            "label": f"Audio only  –  original ({ext.upper()})  –  {human_size(_size_of(src))}",
+            "selector": "ba/b",
+            "kind": "stream",
+            "ext": ext,
         })
     return choices
 
@@ -408,35 +446,67 @@ def default_pick(choices):
     return 0
 
 
-def friendly_error(text):
+def friendly_error(text, browser=None):
     t = (text or "").lower()
+    if browser and ("cookie" in t or "keyring" in t or "could not find" in t and "browser" in t
+                    or "failed to decrypt" in t or "permission denied" in t and "cookies" in t):
+        name = dict((v, k) for k, v in BROWSERS).get(browser, browser)
+        return (f"Couldn't read the login from {name}.\n\nClose {name} completely and try again, "
+                "or choose another browser under Settings › Use login from browser "
+                "(Firefox works best).")
     if "private video" in t:
         return "This video is private."
-    if "sign in to confirm your age" in t or "age-restricted" in t:
-        return "This video is age-restricted and can't be downloaded without signing in."
+    if "drm" in t:
+        return "This video is copy-protected (DRM) and can't be downloaded."
+    if "sign in to confirm your age" in t or "age-restricted" in t or "age restricted" in t:
+        return ("This video is age-restricted. Log in on the website in your browser, choose that "
+                "browser under Settings › Use login from browser, then try again.")
     if "members-only" in t or "join this channel" in t:
         return "This video is for channel members only."
     if "live event will begin" in t or "premieres in" in t or "is_upcoming" in t:
         return "This live stream or premiere hasn't started yet. Try again when it is live."
-    if "video unavailable" in t or "not available" in t:
-        return "This video is not available (deleted, blocked in your country, or the link is wrong)."
-    if "unsupported url" in t or "is not a valid url" in t:
-        return "That doesn't look like a YouTube link."
-    if "ffmpeg" in t:
-        return "FFmpeg is missing, so video and sound can't be joined."
     if "sign in to confirm you" in t and "bot" in t:
         return "YouTube is asking for a bot check right now. Please try again later."
+    if ("login" in t or "log in" in t or "logged-in" in t or "logged in" in t or "sign in" in t
+            or "registered users" in t or "authentication" in t or "use --cookies" in t
+            or "--cookies-from-browser" in t or "account" in t and "required" in t):
+        return ("This website only shows the video to logged-in users.\n\nLog in on the website in "
+                "your browser, choose that browser under Settings › Use login from browser, "
+                "then try again.")
+    if "geo" in t and "restrict" in t or "in your country" in t or "from your location" in t:
+        return "This video is blocked in your country."
+    if "unsupported url" in t or "no video formats" in t or "no media found" in t \
+            or "is not a valid url" in t or "no video could be found" in t:
+        return ("No video was found on this page.\n\nThe website may not be supported, or the video "
+                "is only loaded after you click play. Try the link of the video page itself.")
+    if "video unavailable" in t or "not available" in t:
+        return "This video is not available (deleted, blocked in your country, or the link is wrong)."
+    if "ffmpeg" in t:
+        return "FFmpeg is missing, so video and sound can't be joined."
     if "http error 403" in t or "forbidden" in t:
-        return "YouTube refused the download (error 403). Please click Check video again and retry."
-    if "getaddrinfo" in t or "network" in t or "timed out" in t or "connection" in t:
-        return "No connection to YouTube. Please check your internet."
+        return "The website refused the download (error 403). Please click Check video again and retry."
+    if "http error 404" in t or "not found" in t and "http" in t:
+        return "The page or video was not found (error 404). Please check the link."
+    if "getaddrinfo" in t or "name or service not known" in t or "network" in t \
+            or "timed out" in t or "connection" in t:
+        return "No connection to the website. Please check your internet and the link."
     first_line = (text or "Something went wrong.").strip().splitlines()[0]
     first_line = re.sub(r"^ERROR:\s*", "", first_line)
     return first_line[:300]
 
 
-def looks_like_youtube(url):
-    return bool(re.search(r"(youtube\.com|youtu\.be|youtube-nocookie\.com)", url, re.I))
+def normalize_url(text):
+    """Accept 'https://…', 'www.site.com/…' or 'site.com/…'. Returns None if it isn't a link."""
+    url = (text or "").strip().strip("<>\"'")
+    if not url or " " in url:
+        return None
+    if not re.match(r"^[a-z][a-z0-9+.-]*://", url, re.I):
+        if not re.match(r"^[\w-]+(\.[\w-]+)+(:\d+)?(/|$)", url):
+            return None
+        url = "https://" + url
+    if not re.match(r"^https?://", url, re.I):
+        return None
+    return url
 
 
 def safe_filename(title):
@@ -461,15 +531,13 @@ def remove_leftovers(stem):
 # every new piece to one file; Stop ends it and FFmpeg turns it into MP4/MP3.
 # --------------------------------------------------------------------------
 
-class LiveStreamEnded(Exception):
-    pass
-
-
 def parse_media_playlist(text, base_url):
-    """Return dict(segments=[(seq, url, duration)], init=url|None,
-    target=float, ended=bool, variants=[(bandwidth, url)])."""
+    """Return dict(segments=[(seq, url, duration, key)], init=url|None,
+    target=float, ended=bool, variants=[(bandwidth, url)]).
+    key is None or (key_url, iv_bytes_or_None) for AES-128 encrypted pieces."""
     seq = 0
     duration = None
+    key = None
     out = {"segments": [], "init": None, "target": 5.0, "ended": False, "variants": []}
     pending_variant = None
     for raw in text.splitlines():
@@ -484,8 +552,19 @@ def parse_media_playlist(text, base_url):
             m = re.search(r'URI="([^"]+)"', line)
             if m:
                 out["init"] = urljoin(base_url, m.group(1))
-        elif line.startswith("#EXT-X-KEY:") and "METHOD=NONE" not in line:
-            raise RuntimeError("This live stream is encrypted and can't be recorded.")
+        elif line.startswith("#EXT-X-KEY:"):
+            method = (re.search(r"METHOD=([\w-]+)", line) or [None, "NONE"])[1]
+            if method == "NONE":
+                key = None
+            elif method == "AES-128":
+                uri = re.search(r'URI="([^"]+)"', line)
+                iv = re.search(r"IV=0[xX]([0-9a-fA-F]+)", line)
+                if not uri:
+                    raise RuntimeError("This live stream is encrypted in an unknown way.")
+                key = (urljoin(base_url, uri.group(1)),
+                       bytes.fromhex(iv.group(1).rjust(32, "0")) if iv else None)
+            else:
+                raise RuntimeError("This live stream is copy-protected (DRM) and can't be recorded.")
         elif line.startswith("#EXTINF:"):
             try:
                 duration = float(line.split(":", 1)[1].split(",")[0])
@@ -501,17 +580,27 @@ def parse_media_playlist(text, base_url):
                 out["variants"].append((pending_variant, urljoin(base_url, line)))
                 pending_variant = None
             else:
-                out["segments"].append((seq, urljoin(base_url, line), duration or 0.0))
+                out["segments"].append((seq, urljoin(base_url, line), duration or 0.0, key))
                 seq += 1
                 duration = None
     return out
 
 
+def aes128_decrypt(data, key, iv):
+    """AES-128-CBC as used by HLS, with PKCS#7 padding removed."""
+    from yt_dlp.aes import aes_cbc_decrypt_bytes
+    plain = aes_cbc_decrypt_bytes(data, key, iv)
+    pad = plain[-1] if plain else 0
+    return plain[:-pad] if 0 < pad <= 16 else plain
+
+
 def record_hls(fetch, playlist_url, part_path, stop_event, report, start_segments=3,
-               max_failures=8):
+               max_failures=8, decrypt=None):
     """Record a live HLS stream into part_path until stop_event is set or the
     stream ends. fetch(url) -> bytes. report(seconds, bytes) is called after
-    each piece. Returns 'stopped' or 'ended'."""
+    each piece. Returns 'stopped', 'ended' or 'lost'."""
+    decrypt = decrypt or aes128_decrypt
+    keys = {}
     last_seq = None
     recorded_seconds = 0.0
     written = 0
@@ -549,7 +638,7 @@ def record_hls(fetch, playlist_url, part_path, stop_event, report, start_segment
             segments = pl["segments"]
             if last_seq is None:          # start at the live edge
                 segments = segments[-start_segments:]
-            for seq, url, dur in segments:
+            for seq, url, dur, key in segments:
                 if stop_event.is_set():
                     return "stopped"
                 if last_seq is not None and seq <= last_seq:
@@ -557,6 +646,10 @@ def record_hls(fetch, playlist_url, part_path, stop_event, report, start_segment
                 for attempt in range(3):
                     try:
                         data = fetch(url)
+                        if key:
+                            if key[0] not in keys:
+                                keys[key[0]] = fetch(key[0])
+                            data = decrypt(data, keys[key[0]], key[1] or seq.to_bytes(16, "big"))
                         break
                     except Exception:
                         if attempt == 2:
@@ -598,7 +691,170 @@ def finalize_recording(ffmpeg, part_path, target, mp3):
 
 
 # --------------------------------------------------------------------------
-# Settings (last folder, all-streams view)
+# The work itself (no window code, so it can be tested on its own)
+# --------------------------------------------------------------------------
+
+class UserError(Exception):
+    """An error with a message that can be shown as it is."""
+
+
+def fetch_info(url, browser=None):
+    """Ask the website what it has. Returns (info, note)."""
+    logger = _QuietLogger()
+    try:
+        with yt_dlp.YoutubeDL(base_options(logger, browser)) as ydl:
+            info = ydl.extract_info(url, download=False)
+    except Exception as exc:
+        raise UserError(friendly_error(logger.last_error or str(exc), browser)) from exc
+    note = ""
+    while info.get("_type") in ("playlist", "multi_video"):
+        entries = [e for e in (info.get("entries") or []) if e]
+        if not entries:
+            raise UserError("No video was found on this page.")
+        note = "This link has several videos – the first one is shown."
+        info = entries[0]
+    return info, note
+
+
+def run_download(url, choice, target, stop_event, on_progress, browser=None):
+    """Download one choice to target (its extension may change, e.g. to .mkv).
+    Returns the path of the finished file. Raises DownloadCancelled or UserError."""
+    logger = _QuietLogger()
+    stem, _ext = os.path.splitext(target)
+    parts = {"n": 0, "current": None, "final": None}
+    merging = "+" in choice["selector"]
+
+    def progress_hook(d):
+        if stop_event.is_set():
+            raise DownloadCancelled()
+        status = d.get("status")
+        if status == "finished":
+            parts["final"] = d.get("filename") or parts["final"]
+        elif status == "downloading":
+            filename = d.get("filename")
+            if filename != parts["current"]:
+                parts["current"] = filename
+                parts["n"] += 1
+            done = d.get("downloaded_bytes") or 0
+            total = d.get("total_bytes") or d.get("total_bytes_estimate") or 0
+            pct = (done / total * 100) if total else 0
+            bits = []
+            if total:
+                bits.append(f"{pct:.0f}%")
+            elif done:
+                bits.append(human_size(done).lstrip("~"))
+            if d.get("speed"):
+                bits.append(f"{human_size(d['speed']).lstrip('~')}/s")
+            if d.get("eta") is not None:
+                bits.append(f"{human_duration(d['eta']) or '0:00'} left")
+            if choice["kind"] == "audio":
+                what = "sound"
+            elif merging:
+                what = "video" if parts["n"] == 1 else "sound"
+            else:
+                what = "stream"
+            on_progress(pct, f"Downloading {what}…  " + "  ·  ".join(bits))
+
+    def pp_hook(d):
+        if d.get("status") == "started":
+            msg = ("Converting to MP3…" if choice["kind"] == "audio"
+                   else "Joining video and sound…" if merging else "Finishing…")
+            on_progress(100, msg)
+        elif d.get("status") == "finished":
+            path = (d.get("info_dict") or {}).get("filepath")
+            if path:
+                parts["final"] = path
+
+    opts = base_options(logger, browser)
+    opts.update({
+        "format": choice["selector"],
+        "outtmpl": stem.replace("%", "%%") + ".%(ext)s",
+        "overwrites": True,
+        "progress_hooks": [progress_hook],
+        "postprocessor_hooks": [pp_hook],
+    })
+    if choice["kind"] == "audio":
+        opts["postprocessors"] = [{
+            "key": "FFmpegExtractAudio",
+            "preferredcodec": "mp3",
+            "preferredquality": "192",
+        }]
+    elif merging:
+        opts["merge_output_format"] = "mp4/mkv"   # MKV only if MP4 can't hold the codecs
+
+    try:
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            ydl.download([url])
+    except Exception as exc:
+        if stop_event.is_set() or isinstance(exc, DownloadCancelled):
+            remove_leftovers(stem)
+            raise DownloadCancelled() from exc
+        raise UserError(friendly_error(logger.last_error or str(exc), browser)) from exc
+
+    final = parts["final"]
+    if not final or not os.path.isfile(final):
+        final = f"{stem}.{choice['ext']}"
+    if not os.path.isfile(final):
+        found = [p for p in glob.glob(glob.escape(stem) + ".*")
+                 if not p.endswith((".part", ".ytdl"))]
+        if not found:
+            raise UserError("The download finished, but the file could not be found.")
+        final = found[0]
+    return final
+
+
+def record_live(choice, target, stop_event, on_status, browser=None):
+    """Record a running live stream until stop_event is set or it ends.
+    Returns (final_path, note)."""
+    logger = _QuietLogger()
+    fmt = choice["fmt"]
+    headers = dict(fmt.get("http_headers") or {})
+    part = os.path.splitext(target)[0] + ".recording.part"
+    started = time.time()
+
+    def report(seconds, written):
+        on_status(f"● Recording…  {human_duration(seconds) or '0:00'} recorded"
+                  f"  ·  {human_size(written).lstrip('~')}"
+                  f"  ·  running for {human_duration(time.time() - started) or '0:00'}")
+
+    try:
+        with yt_dlp.YoutubeDL(base_options(logger, browser)) as ydl:
+            def fetch(url):
+                with ydl.urlopen(YtRequest(url, headers=headers)) as resp:
+                    return resp.read()
+
+            result = record_hls(fetch, fmt["url"], part, stop_event, report)
+    except Exception as exc:
+        if os.path.isfile(part) and os.path.getsize(part) > 0:
+            result = "lost"
+        else:
+            try:
+                os.remove(part)
+            except OSError:
+                pass
+            if isinstance(exc, RuntimeError):
+                raise UserError(str(exc)) from exc
+            raise UserError(friendly_error(logger.last_error or str(exc), browser)) from exc
+
+    if not os.path.isfile(part) or os.path.getsize(part) == 0:
+        try:
+            os.remove(part)
+        except OSError:
+            pass
+        raise DownloadCancelled("Nothing was recorded.")
+
+    on_status("Saving the recording…")
+    try:
+        final = finalize_recording(find_ffmpeg(), part, target, choice.get("mp3"))
+    except RuntimeError as exc:
+        raise UserError(str(exc)) from exc
+    note = {"ended": "The live stream has ended.",
+            "lost": "The connection to the live stream was lost."}.get(result, "")
+    return final, note
+
+
+# --------------------------------------------------------------------------
+# Settings (last folder, all-streams view, browser login)
 # --------------------------------------------------------------------------
 
 def load_settings():
@@ -656,9 +912,20 @@ class App:
         menubar = tk.Menu(self.root)
         file_menu = tk.Menu(menubar, tearoff=False)
         file_menu.add_command(label="Quit", command=self.on_close)
+        settings_menu = tk.Menu(menubar, tearoff=False)
+        login_menu = tk.Menu(settings_menu, tearoff=False)
+        self.browser_var = tk.StringVar(value=self.settings.get("browser") or "")
+        for name, key in BROWSERS:
+            if key == "safari" and sys.platform != "darwin":
+                continue
+            login_menu.add_radiobutton(label=name, value=key or "", variable=self.browser_var,
+                                       command=self._browser_changed)
+        settings_menu.add_cascade(label="Use login from browser", menu=login_menu)
         help_menu = tk.Menu(menubar, tearoff=False)
+        help_menu.add_command(label="Supported websites", command=self.show_sites)
         help_menu.add_command(label=f"About {APP_NAME}", command=self.show_about)
         menubar.add_cascade(label="File", menu=file_menu)
+        menubar.add_cascade(label="Settings", menu=settings_menu)
         menubar.add_cascade(label="Help", menu=help_menu)
         self.root.config(menu=menubar)
 
@@ -667,7 +934,8 @@ class App:
         frame = ttk.Frame(self.root, padding=(0, 12, 0, 12))
         frame.pack(fill="both", expand=True)
 
-        ttk.Label(frame, text="1.  Paste the YouTube link (video or live stream):").pack(anchor="w", **pad)
+        ttk.Label(frame, text="1.  Paste a link – YouTube or any other website with a video or live stream:"
+                  ).pack(anchor="w", **pad)
         row = ttk.Frame(frame)
         row.pack(fill="x", pady=(4, 8), **pad)
         self.url_var = tk.StringVar()
@@ -748,6 +1016,36 @@ class App:
         else:
             self.status_var.set("The clipboard is empty.")
 
+    def _browser_changed(self):
+        browser = self.browser_var.get() or None
+        self.settings["browser"] = browser
+        save_settings(self.settings)
+        if browser:
+            name = dict((v, k) for k, v in BROWSERS)[browser]
+            messagebox.showinfo(APP_NAME, f"The app now uses your login from {name}.\n\n"
+                                          "This helps with websites that only show videos to "
+                                          "logged-in users. Log in there first. If it can't read "
+                                          f"the login, close {name} and try again.")
+        self.status_var.set("Login from browser: " + (
+            dict((v, k) for k, v in BROWSERS)[browser] if browser else "off"))
+
+    def show_sites(self):
+        count = ""
+        try:
+            from yt_dlp.extractor import gen_extractor_classes
+            count = f" ({sum(1 for _ in gen_extractor_classes()) - 1:,} websites)"
+        except Exception:
+            pass
+        messagebox.showinfo(
+            "Supported websites",
+            f"Besides YouTube, the app knows many video websites{count} – for example "
+            "Vimeo, Dailymotion, Twitch, ARD and ZDF Mediathek, arte, X/Twitter, Reddit, "
+            "SoundCloud, Bandcamp and TikTok.\n\n"
+            "For other pages it looks for a video in the page itself.\n\n"
+            "Some websites only show videos to logged-in users: use Settings › Use login "
+            "from browser.\n\nCopy-protected (DRM) videos, e.g. from Netflix or Disney+, "
+            "can't be downloaded.")
+
     def show_about(self):
         messagebox.showinfo(
             f"About {APP_NAME}",
@@ -755,7 +1053,7 @@ class App:
             "Free software under the MIT License.\n"
             "Powered by yt-dlp, FFmpeg and Deno.\n\n"
             "Please only download videos you made yourself or are allowed to "
-            "download. YouTube's terms of service restrict downloading.",
+            "download. Many websites' terms of service restrict downloading.",
         )
 
     def set_busy(self, busy, job=None):
@@ -794,40 +1092,38 @@ class App:
     def check_video(self):
         if self.busy or yt_dlp is None:
             return
-        url = self.url_var.get().strip()
+        text = self.url_var.get().strip()
+        if not text:
+            self.status_var.set("Please paste a link first.")
+            return
+        url = normalize_url(text)
         if not url:
-            self.status_var.set("Please paste a YouTube link first.")
+            messagebox.showwarning(APP_NAME, "That doesn't look like a link.\n\n"
+                                             "Example: https://www.youtube.com/watch?v=…\n"
+                                             "or the address of any page with a video.")
             return
-        if not looks_like_youtube(url):
-            messagebox.showwarning(APP_NAME, "That doesn't look like a YouTube link.\n\n"
-                                             "Example: https://www.youtube.com/watch?v=…")
-            return
+        self.url_var.set(url)
         self.info = None
         self.choices = []
         self.listbox.delete(0, "end")
         self.title_var.set("")
         self.progress.config(mode="indeterminate")
         self.progress.start(12)
-        self.status_var.set("Asking YouTube which qualities are available…")
+        self.status_var.set("Asking the website which qualities are available…")
         self.set_busy(True, "check")
         threading.Thread(target=self._worker_check, args=(url,), daemon=True).start()
 
     def _worker_check(self, url):
-        logger = _QuietLogger()
         try:
-            with yt_dlp.YoutubeDL(base_options(logger)) as ydl:
-                info = ydl.extract_info(url, download=False)
-            if info.get("_type") == "playlist":
-                entries = [e for e in (info.get("entries") or []) if e]
-                if not entries:
-                    raise RuntimeError("This playlist is empty.")
-                info = entries[0]
-            self.events.put(("checked", info))
+            info, note = fetch_info(url, self.settings.get("browser"))
+            self.events.put(("checked", (info, note)))
         except Exception as exc:
-            self.events.put(("error", friendly_error(logger.last_error or str(exc))))
+            self.events.put(("error", str(exc) if isinstance(exc, UserError)
+                             else friendly_error(str(exc))))
 
-    def _on_checked(self, info):
+    def _on_checked(self, info, note=""):
         self.info = info
+        self.check_note = note
         title = info.get("title") or "Untitled video"
         if _is_live(info):
             # yt-dlp adds the date/time to live titles; keep it short
@@ -870,6 +1166,14 @@ class App:
                 n = len(self.choices)
                 self.status_var.set(f"{n} streams. Pick one and click Download." if self.all_var.get()
                                     else "Pick a quality and click Download.")
+            site = self.info.get("extractor_key") or ""
+            extra = []
+            if site and site.lower() not in ("youtube", "generic"):
+                extra.append(f"Found on {self.info.get('webpage_url_domain') or site}.")
+            if getattr(self, "check_note", ""):
+                extra.append(self.check_note)
+            if extra:
+                self.status_var.set(" ".join(extra) + "  " + self.status_var.get())
         else:
             self.status_var.set("This live stream can't be recorded (no HLS stream offered)."
                                 if live else "No downloadable formats found for this video.")
@@ -932,124 +1236,29 @@ class App:
                              daemon=True).start()
 
     def _worker_download(self, url, choice, target):
-        logger = _QuietLogger()
-        stem, _ext = os.path.splitext(target)
-        parts = {"n": 0, "current": None}
-        merging = "+" in choice["selector"]
-
-        def progress_hook(d):
-            if self.stop_event.is_set():
-                raise DownloadCancelled()
-            status = d.get("status")
-            if status == "downloading":
-                filename = d.get("filename")
-                if filename != parts["current"]:
-                    parts["current"] = filename
-                    parts["n"] += 1
-                done = d.get("downloaded_bytes") or 0
-                total = d.get("total_bytes") or d.get("total_bytes_estimate") or 0
-                pct = (done / total * 100) if total else 0
-                bits = []
-                if total:
-                    bits.append(f"{pct:.0f}%")
-                if d.get("speed"):
-                    bits.append(f"{human_size(d['speed']).lstrip('~')}/s")
-                if d.get("eta") is not None:
-                    bits.append(f"{human_duration(d['eta']) or '0:00'} left")
-                if choice["kind"] == "audio":
-                    what = "sound"
-                elif merging:
-                    what = "video" if parts["n"] == 1 else "sound"
-                else:
-                    what = "stream"
-                self.events.put(("progress", pct, f"Downloading {what}…  " + "  ·  ".join(bits)))
-
-        def pp_hook(d):
-            if d.get("status") == "started":
-                msg = ("Converting to MP3…" if choice["kind"] == "audio"
-                       else "Joining video and sound…" if merging else "Finishing…")
-                self.events.put(("progress", 100, msg))
-
-        opts = base_options(logger)
-        opts.update({
-            "format": choice["selector"],
-            "outtmpl": stem.replace("%", "%%") + ".%(ext)s",
-            "overwrites": True,
-            "progress_hooks": [progress_hook],
-            "postprocessor_hooks": [pp_hook],
-        })
-        if choice["kind"] == "audio":
-            opts["postprocessors"] = [{
-                "key": "FFmpegExtractAudio",
-                "preferredcodec": "mp3",
-                "preferredquality": "192",
-            }]
-        elif merging:
-            opts["merge_output_format"] = "mp4"
-
         try:
-            with yt_dlp.YoutubeDL(opts) as ydl:
-                ydl.download([url])
-            final = f"{stem}.{choice['ext']}"
-            if not os.path.isfile(final):
-                found = [p for p in glob.glob(glob.escape(stem) + ".*")
-                         if not p.endswith((".part", ".ytdl"))]
-                final = found[0] if found else final
+            final = run_download(url, choice, target, self.stop_event,
+                                 lambda pct, msg: self.events.put(("progress", pct, msg)),
+                                 self.settings.get("browser"))
             self.events.put(("done", final))
+        except DownloadCancelled:
+            self.events.put(("cancelled", None))
         except Exception as exc:
-            if self.stop_event.is_set() or isinstance(exc, DownloadCancelled):
-                remove_leftovers(stem)
-                self.events.put(("cancelled", None))
-            else:
-                self.events.put(("error", friendly_error(logger.last_error or str(exc))))
+            self.events.put(("error", str(exc) if isinstance(exc, UserError)
+                             else friendly_error(str(exc))))
 
     def _worker_live(self, choice, target):
-        logger = _QuietLogger()
-        fmt = choice["fmt"]
-        headers = dict(fmt.get("http_headers") or {})
-        part = os.path.splitext(target)[0] + ".recording.part"
-        started = time.time()
-
-        def report(seconds, written):
-            self.events.put(("live", f"● Recording…  {human_duration(seconds) or '0:00'} recorded"
-                                     f"  ·  {human_size(written).lstrip('~')}"
-                                     f"  ·  running for {human_duration(time.time() - started) or '0:00'}"))
-
         try:
-            with yt_dlp.YoutubeDL(base_options(logger)) as ydl:
-                def fetch(url):
-                    with ydl.urlopen(YtRequest(url, headers=headers)) as resp:
-                        return resp.read()
-
-                result = record_hls(fetch, fmt["url"], part, self.stop_event, report)
+            final, note = record_live(choice, target, self.stop_event,
+                                      lambda msg: self.events.put(("live", msg)),
+                                      self.settings.get("browser"))
+            self.events.put(("done", final if not note else f"{final}\n\n{note}"))
+        except DownloadCancelled as exc:
+            msg = str(exc)
+            self.events.put(("cancelled", msg if msg and "cancelled" not in msg.lower() else None))
         except Exception as exc:
-            if os.path.isfile(part) and os.path.getsize(part) > 0:
-                result = "lost"
-            else:
-                try:
-                    os.remove(part)
-                except OSError:
-                    pass
-                self.events.put(("error", friendly_error(logger.last_error or str(exc))))
-                return
-
-        if not os.path.isfile(part) or os.path.getsize(part) == 0:
-            try:
-                os.remove(part)
-            except OSError:
-                pass
-            self.events.put(("cancelled", "Nothing was recorded."))
-            return
-
-        self.events.put(("live", "Saving the recording…"))
-        try:
-            final = finalize_recording(find_ffmpeg(), part, target, choice.get("mp3"))
-        except Exception as exc:
-            self.events.put(("error", str(exc)))
-            return
-        note = {"ended": "The live stream has ended.",
-                "lost": "The connection to the live stream was lost."}.get(result, "")
-        self.events.put(("done", final if not note else f"{final}\n\n{note}"))
+            self.events.put(("error", str(exc) if isinstance(exc, UserError)
+                             else friendly_error(str(exc))))
 
     # ---- event loop between worker threads and the window -----------------
 
@@ -1061,7 +1270,7 @@ class App:
                 if kind == "checked":
                     self._stop_spinner()
                     self.set_busy(False)
-                    self._on_checked(event[1])
+                    self._on_checked(*event[1])
                 elif kind == "progress":
                     self.progress.config(value=event[1])
                     self.status_var.set(event[2])

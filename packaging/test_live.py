@@ -54,16 +54,20 @@ def make_segments(folder):
 
 
 class FakeLive:
-    def __init__(self, folder, end_after_all=False):
+    def __init__(self, folder, end_after_all=False, encrypted=False):
         self.folder, self.end_after_all, self.t0 = folder, end_after_all, time.time()
+        self.encrypted = encrypted
 
     def playlist(self):
         available = min(COUNT, 3 + int(time.time() - self.t0))   # one new piece per second
         first = max(0, available - 4)                              # sliding window of 4
         lines = ["#EXTM3U", "#EXT-X-VERSION:3", f"#EXT-X-TARGETDURATION:{int(SEG)}",
                  f"#EXT-X-MEDIA-SEQUENCE:{first}"]
+        if self.encrypted:      # no IV given: the sequence number is the IV
+            lines.append('#EXT-X-KEY:METHOD=AES-128,URI="key.bin"')
+        prefix = "enc" if self.encrypted else "seg"
         for i in range(first, available):
-            lines += [f"#EXTINF:{SEG:.3f},", f"seg{i}.ts?sq={i}"]
+            lines += [f"#EXTINF:{SEG:.3f},", f"{prefix}{i}.ts?sq={i}"]
         if self.end_after_all and available == COUNT:
             lines.append("#EXT-X-ENDLIST")
         return "\n".join(lines) + "\n"
@@ -161,6 +165,31 @@ with tempfile.TemporaryDirectory() as tmp:
     print("ended:", round(dur, 1), "s", kinds, len(reports), "pieces")
     assert kinds == ["audio", "video"] and len(reports) >= COUNT - 4
     httpd.shutdown()
+
+    # 2b. AES-128 encrypted live stream (needs yt-dlp's AES code) -----------
+    if app.yt_dlp is not None:
+        from Cryptodome.Cipher import AES
+        key = os.urandom(16)
+        with open(os.path.join(tmp, "key.bin"), "wb") as fh:
+            fh.write(key)
+        for i in range(COUNT):
+            with open(os.path.join(tmp, f"seg{i}.ts"), "rb") as fh:
+                plain = fh.read()
+            pad = 16 - len(plain) % 16
+            enc = AES.new(key, AES.MODE_CBC, i.to_bytes(16, "big")).encrypt(plain + bytes([pad]) * pad)
+            with open(os.path.join(tmp, f"enc{i}.ts"), "wb") as fh:
+                fh.write(enc)
+        live = FakeLive(tmp, end_after_all=True, encrypted=True)
+        httpd = serve(tmp, live)
+        base = f"http://127.0.0.1:{httpd.server_address[1]}"
+        reports = []
+        result = app.record_hls(fetch, base + "/live.m3u8", part, threading.Event(),
+                                lambda s, b: reports.append((s, b)))
+        mp4 = app.finalize_recording(app_ffmpeg, part, os.path.join(tmp, "enc.mp4"), mp3=False)
+        dur, kinds = probe_duration(mp4)
+        print("encrypted:", result, round(dur, 1), "s", kinds, len(reports), "pieces")
+        assert result == "ended" and kinds == ["audio", "video"] and dur > 10
+        httpd.shutdown()
 
     # 3. Nothing reachable -> clear error, no file left behind --------------
     try:

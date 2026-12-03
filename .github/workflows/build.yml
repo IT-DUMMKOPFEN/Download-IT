@@ -200,7 +200,9 @@ jobs:
           python -c "import youtube_downloader as a; assert a.yt_dlp and a.YtRequest; print('imports ok')"
           python packaging/test_logic.py | tail -1
           python packaging/test_live.py "$(find dist -type f -name ffmpeg | head -1)" /usr/bin/ffmpeg | tee l2.log
-          echo "::notice title=live-test (app bundle + yt-dlp)::$(grep -E '^(fetching|stopped|ended)' l2.log | tr '\n' ' ')"
+          echo "::notice title=live-test (app bundle + yt-dlp)::$(grep -E '^(fetching|stopped|ended|encrypted)' l2.log | tr '\n' ' ')"
+          python packaging/test_sites.py /usr/bin/ffmpeg | tee s.log
+          echo "::notice title=other-websites::$(grep -vE '^ +choices' s.log | tr '\n' ' ')"
 
       - name: Real download test (Linux)
         if: runner.os == 'Linux'
