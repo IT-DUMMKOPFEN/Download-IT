@@ -154,4 +154,28 @@ try:
 except RuntimeError as exc:
     assert "DRM" in str(exc)
 
+# ---- live: picture and sound as two streams -------------------------------
+SPLIT = {"title": "TV live", "live_status": "is_live", "formats": [
+    {"format_id": "hls-1", "protocol": "m3u8_native", "url": "v1", "vcodec": "avc1", "acodec": "none",
+     "height": 540, "tbr": 1500},
+    {"format_id": "hls-2", "protocol": "m3u8_native", "url": "v2", "vcodec": "avc1", "acodec": "none",
+     "height": 1080, "tbr": 5000},
+    {"format_id": "audio-de", "protocol": "m3u8_native", "url": "a1", "vcodec": "none", "language": "de",
+     "language_preference": 10},
+    {"format_id": "audio-ad", "protocol": "m3u8_native", "url": "a2", "vcodec": "none", "language": "de",
+     "format_note": "Audiodeskription", "source_preference": -2}]}
+c = app.build_live_choices(SPLIT)
+print([x["label"] for x in c])
+assert app.live_has_separate_sound(SPLIT)
+assert c[0]["audio_fmt"]["format_id"] == "audio-de" and "separate sound" in c[0]["label"]
+assert c[-1]["mp3"] and c[-1]["fmt"]["format_id"] == "audio-de" and "audio_fmt" not in c[-1]
+assert not app.live_has_separate_sound(LIVE)          # YouTube: sound is inside the picture stream
+assert all("audio_fmt" not in x for x in app.build_live_choices(LIVE))
+
+data, stamp = app.strip_id3(b"ID3\x04\x00\x00\x00\x00\x00\x3f" + b"PRIV\x00\x00\x00\x35\x00\x00"
+                            + b"com.apple.streaming.transportStreamTimestamp\x00"
+                            + (126000).to_bytes(8, "big") + b"\x00" * 0 + b"\xff\xf1AAC")
+assert stamp == 1.4 and data == b"\xff\xf1AAC", (stamp, data)
+assert app.strip_id3(b"\x47TSDATA") == (b"\x47TSDATA", None)
+
 print("\nlogic OK")

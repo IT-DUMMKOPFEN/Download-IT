@@ -19,6 +19,8 @@ automatically (switch it off with **Add sound to video-only streams**).
 click **● Start recording**. Click **■ Stop recording** whenever you like – the
 recording is saved as MP4 (or MP3 for sound only). If the stream ends by itself,
 the recording is saved automatically. Recording starts at the current moment.
+Some websites send picture and sound as two separate streams – the app notices
+this when checking the link, records both and joins them in sync.
 
 **Other websites:** thanks to yt-dlp the app knows well over a thousand video
 websites (Vimeo, Dailymotion, Twitch, ARD/ZDF Mediathek, arte, X/Twitter,

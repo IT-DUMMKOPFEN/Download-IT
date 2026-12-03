@@ -83,6 +83,8 @@ jobs:
             python packaging/test_ffmpeg.py ffmpeg_bin /usr/bin/ffmpeg | tee t.log
             echo "::notice title=ffmpeg-test::$(tail -1 t.log)"
             python packaging/test_live.py ffmpeg_bin/ffmpeg /usr/bin/ffmpeg | tee l.log
+            python packaging/test_live_split.py ffmpeg_bin/ffmpeg /usr/bin/ffmpeg | tee ls.log
+            echo "::notice title=split-live (mini FFmpeg)::$(grep -E 'sound as|silent' ls.log | tr '\n' ' ')"
             echo "::notice title=live-test (mini FFmpeg)::$(grep -E '^(stopped|mp4|mp3|ended)' l.log | tr '\n' ' ')"
           else
             python packaging/test_ffmpeg.py ffmpeg_bin
@@ -201,6 +203,8 @@ jobs:
           python packaging/test_logic.py | tail -1
           python packaging/test_live.py "$(find dist -type f -name ffmpeg | head -1)" /usr/bin/ffmpeg | tee l2.log
           echo "::notice title=live-test (app bundle + yt-dlp)::$(grep -E '^(fetching|stopped|ended|encrypted)' l2.log | tr '\n' ' ')"
+          python packaging/test_live_split.py "$(find dist -type f -name ffmpeg | head -1)" /usr/bin/ffmpeg | tee ls2.log
+          echo "::notice title=split-live (app bundle + yt-dlp)::$(grep -E 'networking|sound as|silent' ls2.log | tr '\n' ' ')"
           python packaging/test_sites.py /usr/bin/ffmpeg | tee s.log
           echo "::notice title=other-websites::$(grep -vE '^ +choices' s.log | tr '\n' ' ')"
 

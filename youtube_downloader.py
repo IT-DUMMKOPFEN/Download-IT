@@ -407,9 +407,23 @@ def build_live_choices(info, all_streams=False):
     """Recordable qualities of a running live stream (HLS)."""
     formats = [f for f in (info.get("formats") or []) if _usable(f) and _is_hls(f) and f.get("url")]
     video = [f for f in formats if _has_video(f)]
-    # prefer streams that already contain sound
-    muxed = [f for f in video if _has_audio(f)] or video
     audio = [f for f in formats if not _has_video(f) and _has_audio(f)]
+    best_sound = max(audio, key=lambda f: ((f.get("language_preference") or 0),
+                                           (f.get("source_preference") or 0),
+                                           f.get("abr") or f.get("tbr") or 0), default=None)
+    # prefer streams that already contain sound; otherwise picture and sound
+    # come as two streams and are recorded together
+    muxed = [f for f in video if _has_audio(f)]
+    split = not muxed and bool(video) and best_sound is not None
+    if not muxed:
+        muxed = video
+
+    def live_choice(f, label, mp3=False):
+        c = {"label": label, "kind": "live", "fmt": f, "ext": "mp3" if mp3 else "mp4",
+             "mp3": mp3, "height": f.get("height") or 0}
+        if not mp3 and _has_video(f) and not _has_audio(f) and best_sound is not None:
+            c["audio_fmt"] = best_sound       # record the separate sound stream as well
+        return c
 
     choices = []
     if all_streams:
@@ -417,9 +431,8 @@ def build_live_choices(info, all_streams=False):
                                               -(f.get("tbr") or 0)))
         for f in pool:
             mp3 = not _has_video(f)
-            choices.append({"label": "● LIVE  " + describe_stream(f), "kind": "live", "fmt": f,
-                            "ext": "mp3" if mp3 else "mp4", "mp3": mp3,
-                            "height": f.get("height") or 0})
+            merged = not mp3 and not _has_audio(f) and best_sound is not None
+            choices.append(live_choice(f, "● LIVE  " + describe_stream(f, add_sound=merged), mp3))
         return choices
 
     by_height = {}
@@ -432,14 +445,16 @@ def build_live_choices(info, all_streams=False):
         name, nice = _quality_name(f)
         if nice:
             name += f"  ({nice})"
-        choices.append({"label": f"● Record live {name}  –  MP4", "kind": "live", "fmt": f,
-                        "ext": "mp4", "mp3": False, "height": h})
-    sound_src = (max(audio, key=lambda f: f.get("abr") or f.get("tbr") or 0) if audio
-                 else (min(muxed, key=lambda f: f.get("tbr") or 0) if muxed else None))
+        extra = "  (picture + separate sound)" if split else ""
+        choices.append(live_choice(f, f"● Record live {name}  –  MP4{extra}"))
+    sound_src = best_sound or (min(muxed, key=lambda f: f.get("tbr") or 0) if muxed else None)
     if sound_src:
-        choices.append({"label": "● Record live sound only  –  MP3", "kind": "live",
-                        "fmt": sound_src, "ext": "mp3", "mp3": True, "height": 0})
+        choices.append(live_choice(sound_src, "● Record live sound only  –  MP3", mp3=True))
     return choices
+
+
+def live_has_separate_sound(info):
+    return any(c.get("audio_fmt") for c in build_live_choices(info))
 
 
 def default_pick(choices):
@@ -598,12 +613,31 @@ def aes128_decrypt(data, key, iv):
     return plain[:-pad] if 0 < pad <= 16 else plain
 
 
+def strip_id3(data):
+    """Packed audio pieces (AAC/MP3) start with an ID3 tag that carries the
+    timestamp. Returns (data_without_tag, timestamp_in_seconds_or_None)."""
+    if len(data) < 10 or data[:3] != b"ID3":
+        return data, None
+    size = (data[6] << 21) | (data[7] << 14) | (data[8] << 7) | data[9]
+    end = 10 + size + (10 if data[5] & 0x10 else 0)
+    tag = data[10:10 + size]
+    stamp = None
+    owner = b"com.apple.streaming.transportStreamTimestamp\x00"
+    pos = tag.find(owner)
+    if pos >= 0 and len(tag) >= pos + len(owner) + 8:
+        raw = int.from_bytes(tag[pos + len(owner):pos + len(owner) + 8], "big") & ((1 << 33) - 1)
+        stamp = raw / 90000.0
+    return data[end:], stamp
+
+
 def record_hls(fetch, playlist_url, part_path, stop_event, report, start_segments=3,
-               max_failures=8, decrypt=None):
+               max_failures=8, decrypt=None, meta=None):
     """Record a live HLS stream into part_path until stop_event is set or the
     stream ends. fetch(url) -> bytes. report(seconds, bytes) is called after
-    each piece. Returns 'stopped', 'ended' or 'lost'."""
+    each piece. Returns 'stopped', 'ended' or 'lost'.
+    meta (a dict) receives 'first_stamp' for packed audio (seconds)."""
     decrypt = decrypt or aes128_decrypt
+    meta = meta if meta is not None else {}
     keys = {}
     last_seq = None
     recorded_seconds = 0.0
@@ -660,6 +694,10 @@ def record_hls(fetch, playlist_url, part_path, stop_event, report, start_segment
                             data = b""
                         else:
                             time.sleep(1)
+                if data and data[:3] == b"ID3":
+                    data, stamp = strip_id3(data)
+                    if stamp is not None and "first_stamp" not in meta:
+                        meta["first_stamp"] = stamp
                 if data:
                     out.write(data)
                     out.flush()
@@ -674,23 +712,58 @@ def record_hls(fetch, playlist_url, part_path, stop_event, report, start_segment
                 return "stopped"
 
 
-def finalize_recording(ffmpeg, part_path, target, mp3):
-    """Turn the recorded pieces into a proper MP4 (or MP3). Returns the final path."""
+def _run_ffmpeg(args):
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    return subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          creationflags=flags)
+
+
+def has_sound(ffmpeg, path):
+    """True if the file has an audio track (asks FFmpeg, no ffprobe needed)."""
+    try:
+        result = _run_ffmpeg([ffmpeg, "-hide_banner", "-i", path])
+        return b"Audio:" in result.stderr
+    except Exception:
+        return True       # can't tell: don't warn
+
+
+def finalize_recording(ffmpeg, part_path, target, mp3, audio_part=None, audio_stamp=None):
+    """Turn the recorded pieces into a proper MP4 (or MP3). With audio_part the
+    separately recorded sound is joined in, in sync. Returns the final path."""
     if mp3:
         args = [ffmpeg, "-y", "-loglevel", "error", "-i", part_path, "-vn",
                 "-c:a", "libmp3lame", "-b:a", "192k", target]
+    elif audio_part:
+        with open(audio_part, "rb") as fh:
+            head = fh.read(12)
+        # TS (0x47) and fMP4 carry real timestamps; packed AAC/MP3 only via its ID3 tag
+        timed = head[:1] == b"\x47" or head[4:8] in (b"ftyp", b"styp", b"moof")
+        args = [ffmpeg, "-y", "-loglevel", "error"]
+        if timed or audio_stamp is not None:
+            args += ["-copyts"]
+        args += ["-i", part_path]
+        if not timed and audio_stamp is not None:
+            args += ["-itsoffset", f"{audio_stamp:.6f}"]
+        args += ["-i", audio_part, "-map", "0:v:0", "-map", "1:a:0", "-c", "copy",
+                 "-avoid_negative_ts", "make_zero", "-movflags", "+faststart", target]
     else:
         args = [ffmpeg, "-y", "-loglevel", "error", "-i", part_path, "-map", "0:v?", "-map", "0:a?",
                 "-c", "copy", "-movflags", "+faststart", target]
-    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-    result = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                            creationflags=flags)
+    result = _run_ffmpeg(args)
     if result.returncode != 0 or not os.path.isfile(target) or os.path.getsize(target) == 0:
         # keep the raw recording so nothing is lost
         fallback = os.path.splitext(target)[0] + ".ts"
         shutil.move(part_path, fallback)
-        raise RuntimeError("The recording could not be converted, so it was kept as:\n" + fallback)
+        kept = fallback
+        if audio_part and os.path.isfile(audio_part):
+            sound = os.path.splitext(target)[0] + ".sound" + (".ts" if open(audio_part, "rb").read(1) == b"\x47"
+                                                              else ".aac")
+            shutil.move(audio_part, sound)
+            kept += "\n" + sound
+        raise RuntimeError("The recording could not be converted, so it was kept as:\n" + kept)
     os.remove(part_path)
+    if audio_part and os.path.isfile(audio_part):
+        os.remove(audio_part)
     return target
 
 
@@ -809,52 +882,106 @@ def run_download(url, choice, target, stop_event, on_progress, browser=None):
 
 def record_live(choice, target, stop_event, on_status, browser=None):
     """Record a running live stream until stop_event is set or it ends.
-    Returns (final_path, note)."""
+    If picture and sound come as two streams, both are recorded at the same
+    time and joined. Returns (final_path, note)."""
     logger = _QuietLogger()
     fmt = choice["fmt"]
-    headers = dict(fmt.get("http_headers") or {})
-    part = os.path.splitext(target)[0] + ".recording.part"
+    audio_fmt = choice.get("audio_fmt")
+    stem = os.path.splitext(target)[0]
+    part = stem + ".recording.part"
+    audio_part = stem + ".recording-sound.part" if audio_fmt else None
     started = time.time()
+    sound = {"bytes": 0, "result": None, "error": None}
+    audio_meta = {}
+    audio_stop = threading.Event()
 
     def report(seconds, written):
-        on_status(f"● Recording…  {human_duration(seconds) or '0:00'} recorded"
-                  f"  ·  {human_size(written).lstrip('~')}"
+        total = written + sound["bytes"]
+        on_status(f"● Recording{' picture + sound' if audio_fmt else ''}…  "
+                  f"{human_duration(seconds) or '0:00'} recorded"
+                  f"  ·  {human_size(total).lstrip('~')}"
                   f"  ·  running for {human_duration(time.time() - started) or '0:00'}")
+
+    def cleanup(*paths):
+        for p in paths:
+            try:
+                if p:
+                    os.remove(p)
+            except OSError:
+                pass
 
     try:
         with yt_dlp.YoutubeDL(base_options(logger, browser)) as ydl:
-            def fetch(url):
-                with ydl.urlopen(YtRequest(url, headers=headers)) as resp:
-                    return resp.read()
+            def fetcher(headers):
+                def fetch(url):
+                    with ydl.urlopen(YtRequest(url, headers=headers)) as resp:
+                        return resp.read()
+                return fetch
 
-            result = record_hls(fetch, fmt["url"], part, stop_event, report)
+            audio_thread = None
+            if audio_fmt:
+                class _Either:          # stop the sound when the user stops or the picture ends
+                    def is_set(self):
+                        return stop_event.is_set() or audio_stop.is_set()
+
+                    def wait(self, timeout):
+                        end = time.time() + timeout
+                        while time.time() < end:
+                            if self.is_set():
+                                return True
+                            time.sleep(0.2)
+                        return self.is_set()
+
+                def sound_worker():
+                    def sound_report(_seconds, written):
+                        sound["bytes"] = written
+                    try:
+                        sound["result"] = record_hls(
+                            fetcher(dict(audio_fmt.get("http_headers") or {})), audio_fmt["url"],
+                            audio_part, _Either(), sound_report, meta=audio_meta)
+                    except Exception as exc:
+                        sound["error"] = exc
+
+                audio_thread = threading.Thread(target=sound_worker, daemon=True)
+                audio_thread.start()
+            try:
+                result = record_hls(fetcher(dict(fmt.get("http_headers") or {})), fmt["url"], part,
+                                    stop_event, report)
+            finally:
+                audio_stop.set()
+                if audio_thread:
+                    audio_thread.join(timeout=60)
     except Exception as exc:
         if os.path.isfile(part) and os.path.getsize(part) > 0:
             result = "lost"
         else:
-            try:
-                os.remove(part)
-            except OSError:
-                pass
+            cleanup(part, audio_part)
             if isinstance(exc, RuntimeError):
                 raise UserError(str(exc)) from exc
             raise UserError(friendly_error(logger.last_error or str(exc), browser)) from exc
 
     if not os.path.isfile(part) or os.path.getsize(part) == 0:
-        try:
-            os.remove(part)
-        except OSError:
-            pass
+        cleanup(part, audio_part)
         raise DownloadCancelled("Nothing was recorded.")
 
+    notes = []
+    if audio_part and (not os.path.isfile(audio_part) or os.path.getsize(audio_part) == 0):
+        cleanup(audio_part)
+        audio_part = None
+        notes.append("The sound stream could not be recorded, so the recording has no sound.")
+
     on_status("Saving the recording…")
+    ffmpeg = find_ffmpeg()
     try:
-        final = finalize_recording(find_ffmpeg(), part, target, choice.get("mp3"))
+        final = finalize_recording(ffmpeg, part, target, choice.get("mp3"), audio_part,
+                                   audio_meta.get("first_stamp"))
     except RuntimeError as exc:
         raise UserError(str(exc)) from exc
-    note = {"ended": "The live stream has ended.",
-            "lost": "The connection to the live stream was lost."}.get(result, "")
-    return final, note
+    if not notes and not has_sound(ffmpeg, final):
+        notes.append("Note: this recording has no sound – the live stream didn't send any.")
+    notes.insert(0, {"ended": "The live stream has ended.",
+                     "lost": "The connection to the live stream was lost."}.get(result, ""))
+    return final, "\n".join(n for n in notes if n)
 
 
 # --------------------------------------------------------------------------
@@ -996,7 +1123,8 @@ class App:
         self.progress = ttk.Progressbar(frame, mode="determinate", maximum=100)
         self.progress.pack(fill="x", **pad)
         self.status_var = tk.StringVar(value="Ready.")
-        ttk.Label(frame, textvariable=self.status_var, foreground="#555").pack(
+        ttk.Label(frame, textvariable=self.status_var, foreground="#555", wraplength=600,
+                  justify="left").pack(
             anchor="w", pady=(4, 0), **pad)
 
         self._update_sound_checkbox()
@@ -1164,8 +1292,12 @@ class App:
             self.listbox.selection_set(pick)
             self.listbox.see(pick)
             if live:
-                self.status_var.set("This is a live stream. Pick a quality, then Start recording "
-                                    "– Stop ends it.")
+                hint = ("This is a live stream. Pick a quality, then Start recording "
+                        "– Stop ends it.")
+                if live_has_separate_sound(self.info):
+                    hint += ("  This stream sends picture and sound separately – both are "
+                             "recorded and joined automatically.")
+                self.status_var.set(hint)
             else:
                 n = len(self.choices)
                 self.status_var.set(f"{n} streams. Pick one and click Download." if self.all_var.get()
@@ -1244,6 +1376,9 @@ class App:
             final = run_download(url, choice, target, self.stop_event,
                                  lambda pct, msg: self.events.put(("progress", pct, msg)),
                                  self.settings.get("browser"))
+            ffmpeg = find_ffmpeg()
+            if choice["kind"] == "video" and ffmpeg and not has_sound(ffmpeg, final):
+                final += "\n\nNote: this video has no sound – the website didn't offer any."
             self.events.put(("done", final))
         except DownloadCancelled:
             self.events.put(("cancelled", None))
