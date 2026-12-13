@@ -16,7 +16,7 @@ except ImportError:
         setattr(tk, sub, types.ModuleType("tkinter." + sub))
         sys.modules["tkinter." + sub] = getattr(tk, sub)
     sys.modules["tkinter"] = tk
-import youtube_downloader as app  # noqa: E402
+import slaxxdownload as app  # noqa: E402
 
 VOD = {"title": "Test", "duration": 212, "live_status": "not_live", "formats": [
     {"format_id": "sb0", "ext": "mhtml", "vcodec": "none", "acodec": "none", "format_note": "storyboard"},
@@ -177,5 +177,59 @@ data, stamp = app.strip_id3(b"ID3\x04\x00\x00\x00\x00\x00\x3f" + b"PRIV\x00\x00\
                             + (126000).to_bytes(8, "big") + b"\x00" * 0 + b"\xff\xf1AAC")
 assert stamp == 1.4 and data == b"\xff\xf1AAC", (stamp, data)
 assert app.strip_id3(b"\x47TSDATA") == (b"\x47TSDATA", None)
+
+# ---- SlaxxDOWNLOAD: methods and page scanner ------------------------------
+assert app.APP_NAME == "SlaxxDOWNLOAD"
+assert app.is_youtube("https://www.youtube.com/watch?v=x") and app.is_youtube("https://youtu.be/x")
+assert not app.is_youtube("https://notyoutube.com/x") and not app.is_youtube("https://vimeo.com/1")
+keys = [m["key"] for m in app.check_methods("https://example.org/page")]
+assert keys[0] == "standard" and keys[-2:] == ["generic", "scan"], keys
+ykeys = [m["key"] for m in app.check_methods("https://www.youtube.com/watch?v=x")]
+assert "yt-players" in ykeys and "scan" not in ykeys and "generic" not in ykeys, ykeys
+print("methods:", keys, ykeys)
+
+page = r"""<html><head><title>My &amp; your clips</title>
+<meta property="og:video:secure_url" content="https://cdn.example.org/og.mp4">
+<script async src="https://www.googletagmanager.com/gtag/js?id=1"></script></head><body>
+<video poster="p.jpg"><source src="/media/clip.webm" type="video/webm"></video>
+<div class="player" data-stream-url="//live.example.org/hls/master.m3u8?token=a&amp;b=1"></div>
+<script>var cfg = {"sources":[{"file":"https:\/\/cdn.example.org\/v\/720.mp4","label":"720p"}],
+  "thumb":"https:\/\/cdn.example.org\/t.jpg"};</script>
+<a href="downloads/talk.mp3">Download the talk</a>
+<iframe src="https://www.youtube-nocookie.com/embed/abc123"></iframe>
+<iframe src="https://googleads.g.doubleclick.net/pagead/x"></iframe>
+</body></html>"""
+found = app.find_media_urls(page, "https://example.org/blog/post.html")
+print("scanner:", found)
+assert found[0] == "https://example.org/media/clip.webm"
+assert "https://cdn.example.org/og.mp4" in found
+assert "https://cdn.example.org/v/720.mp4" in found
+assert "https://live.example.org/hls/master.m3u8?token=a&b=1" in found
+assert "https://example.org/blog/downloads/talk.mp3" in found
+assert found[-1] == "https://www.youtube-nocookie.com/embed/abc123"
+assert not any("doubleclick" in u or ".jpg" in u or "gtag" in u for u in found)
+assert app.page_title(page) == "My & your clips"
+
+c = {"selector": "137+ba[ext=m4a]/137+ba", "kind": "video", "referer": "https://example.org/p"}
+att = app._download_attempts("https://example.org/v.mp4", c, "standard")
+print("attempts:", [(a[0], a[1]) for a in att])
+assert att[0][1] == c["selector"] and att[0][2]["http_headers"]["Referer"] == "https://example.org/p"
+assert [a[1] for a in att][-2:] == ["bv*+ba/b", "b"]
+att = app._download_attempts("https://youtu.be/x", {"selector": "ba/b", "kind": "audio"}, None)
+assert [a[0] for a in att if "YouTube" in a[0]] and att[-1][1] == "b"
+assert "logged-in" in app._best_error(["No video was found on this page.",
+                                       "This website only shows the video to logged-in users."])
+assert app._is_final("ERROR: [youtube] x: Private video") and not app._is_final("HTTP Error 403")
+
+# a page with several found videos lists them all, each remembers its file
+SCAN = {"title": "Page", "_slaxx_referer": "https://p/", "formats": [], "_slaxx_sources": [
+    {"url": "https://p/a.mp4", "info": {"title": "a", "formats": [{"format_id": "0", "ext": "mp4", "url": "u"}]}},
+    {"url": "https://p/b.mp3", "info": {"title": "b", "formats": [
+        {"format_id": "0", "ext": "mp3", "vcodec": "none", "acodec": "mp3", "url": "u"}]}}]}
+c = app.build_choices(SCAN)
+print([x["label"] for x in c])
+assert c[0]["label"].startswith("#1") and c[0]["url"] == "https://p/a.mp4" and c[0]["referer"] == "https://p/"
+assert c[-1]["label"].startswith("#2") and c[-1]["url"] == "https://p/b.mp3"
+assert all(x["url"] for x in app.build_all_choices(SCAN))
 
 print("\nlogic OK")

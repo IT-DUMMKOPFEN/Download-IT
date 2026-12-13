@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=SlaxxDOWNLOAD
+Comment=Download videos from YouTube and many other websites – by IT-Dummkopfen
+Exec=SlaxxDOWNLOAD
+Icon=slaxxdownload
+Terminal=false
+Categories=AudioVideo;Network;

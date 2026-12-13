@@ -25,7 +25,7 @@ except ImportError:
         setattr(tk, sub, types.ModuleType("tkinter." + sub))
         sys.modules["tkinter." + sub] = getattr(tk, sub)
     sys.modules["tkinter"] = tk
-import youtube_downloader as app  # noqa: E402
+import slaxxdownload as app  # noqa: E402
 
 assert app.yt_dlp is not None, "yt-dlp is needed for this test"
 full = sys.argv[1]

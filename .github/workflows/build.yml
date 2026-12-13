@@ -127,12 +127,12 @@ jobs:
           python-version: "3.12"
 
       - name: Read version from the app
-        run: echo "VERSION=$(grep -m1 '^VERSION' youtube_downloader.py | cut -d'"' -f2)" >> "$GITHUB_ENV"
+        run: echo "VERSION=$(grep -m1 '^VERSION' slaxxdownload.py | cut -d'"' -f2)" >> "$GITHUB_ENV"
 
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install --upgrade "yt-dlp[default]" pyinstaller
+          pip install --upgrade "yt-dlp[default,curl-cffi]" pyinstaller
 
       - uses: actions/download-artifact@v4
         with:
@@ -155,19 +155,22 @@ jobs:
           if [ "$RUNNER_OS" = "Windows" ]; then DENO=deno_dl/deno.exe; else DENO=deno_dl/deno; fi
           EXTRA+=(--add-binary "$DENO${S}deno_bin")
           for f in ffmpeg_bin/*; do EXTRA+=(--add-binary "$f${S}ffmpeg_bin"); done
-          EXTRA+=(--add-data "LICENSE${S}.")
+          EXTRA+=(--add-data "LICENSE${S}." --add-data "assets${S}assets")
           python -c "import yt_dlp_ejs" >/dev/null 2>&1 && EXTRA+=(--collect-all yt_dlp_ejs)
+          python -c "import curl_cffi" >/dev/null 2>&1 && EXTRA+=(--collect-all curl_cffi)
+          if [ "$RUNNER_OS" = "Windows" ]; then EXTRA+=(--icon packaging/icon.ico); fi
           if [ "$RUNNER_OS" = "macOS" ]; then
-            EXTRA+=(--osx-bundle-identifier de.itdummkopfen.youtubedownloader)
+            EXTRA+=(--icon packaging/icon.icns)
+            EXTRA+=(--osx-bundle-identifier de.itdummkopfen.slaxxdownload)
           fi
           if [ "$RUNNER_OS" = "Linux" ]; then
             EXTRA+=(--strip)
           fi
-          pyinstaller --noconfirm --clean --windowed --onedir --name "YouTube-Downloader" \
+          pyinstaller --noconfirm --clean --windowed --onedir --name "SlaxxDOWNLOAD" \
             --collect-submodules yt_dlp --exclude-module imageio_ffmpeg "${EXTRA[@]}" \
-            youtube_downloader.py
+            slaxxdownload.py
           # macOS: the .app is what we ship; drop the duplicate plain folder
-          if [ "$RUNNER_OS" = "macOS" ]; then rm -rf dist/YouTube-Downloader; fi
+          if [ "$RUNNER_OS" = "macOS" ]; then rm -rf dist/SlaxxDOWNLOAD; fi
 
       - name: Verify bundled tools
         run: |
@@ -178,6 +181,11 @@ jobs:
           echo "::notice title=tools ${{ matrix.name }}::yt-dlp=$YT | ffmpeg=${FF:-MISSING} | ffprobe=${FP:-MISSING} | deno=${DN:-MISSING}"
           [ -n "$FF" ] && [ -n "$FP" ] || { echo "::error::FFmpeg not bundled"; exit 1; }
           [ -n "$DN" ] || { echo "::error::Deno not bundled"; exit 1; }
+          CC=$(find dist -type d -name 'curl_cffi' | head -1)
+          LG=$(find dist -type f -name 'logo-64.png' | head -1)
+          echo "::notice title=extras ${{ matrix.name }}::curl_cffi=${CC:-MISSING} | logo=${LG:-MISSING}"
+          [ -n "$CC" ] || { echo "::error::curl_cffi not bundled"; exit 1; }
+          [ -n "$LG" ] || { echo "::error::logo not bundled"; exit 1; }
 
       - name: Size report
         run: |
@@ -199,7 +207,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
-          python -c "import youtube_downloader as a; assert a.yt_dlp and a.YtRequest; print('imports ok')"
+          python -c "import slaxxdownload as a; assert a.yt_dlp and a.YtRequest; print('imports ok')"
           python packaging/test_logic.py | tail -1
           python packaging/test_live.py "$(find dist -type f -name ffmpeg | head -1)" /usr/bin/ffmpeg | tee l2.log
           echo "::notice title=live-test (app bundle + yt-dlp)::$(grep -E '^(fetching|stopped|ended|encrypted)' l2.log | tr '\n' ' ')"
@@ -207,6 +215,8 @@ jobs:
           echo "::notice title=split-live (app bundle + yt-dlp)::$(grep -E 'networking|sound as|silent' ls2.log | tr '\n' ' ')"
           python packaging/test_sites.py /usr/bin/ffmpeg | tee s.log
           echo "::notice title=other-websites::$(grep -vE '^ +choices' s.log | tr '\n' ' ')"
+          python packaging/test_methods.py /usr/bin/ffmpeg | tee m.log
+          echo "::notice title=fallback-methods::$(grep -vE '^ +(choices|->)' m.log | tr '\n' ' ')"
 
       - name: Real download test (Linux)
         if: runner.os == 'Linux'
@@ -221,17 +231,17 @@ jobs:
 
       - name: Package
         run: |
-          OUT="YouTube-Downloader-${VERSION}-${{ matrix.name }}"
+          OUT="SlaxxDOWNLOAD-${VERSION}-${{ matrix.name }}"
           mkdir -p out
           case "$RUNNER_OS" in
             Windows)
-              cp LICENSE dist/YouTube-Downloader/LICENSE.txt
-              (cd dist && 7z a -tzip -mx=9 "../out/$OUT.zip" YouTube-Downloader > /dev/null) ;;
+              cp LICENSE dist/SlaxxDOWNLOAD/LICENSE.txt
+              (cd dist && 7z a -tzip -mx=9 "../out/$OUT.zip" SlaxxDOWNLOAD > /dev/null) ;;
             macOS)
-              (cd dist && ditto -c -k --keepParent YouTube-Downloader.app "../out/$OUT.zip") ;;
+              (cd dist && ditto -c -k --keepParent SlaxxDOWNLOAD.app "../out/$OUT.zip") ;;
             Linux)
-              cp LICENSE dist/YouTube-Downloader/LICENSE.txt
-              (cd dist && tar -cf - YouTube-Downloader | xz -9 -T0 > "../out/$OUT.tar.xz") ;;
+              cp LICENSE dist/SlaxxDOWNLOAD/LICENSE.txt
+              (cd dist && tar -cf - SlaxxDOWNLOAD | xz -9 -T0 > "../out/$OUT.tar.xz") ;;
           esac
 
       - name: Build AppImage (Linux only)
@@ -240,29 +250,30 @@ jobs:
           sudo apt-get update -qq && sudo apt-get install -y -qq file desktop-file-utils >/dev/null
           APPDIR=AppDir
           mkdir -p "$APPDIR/usr/lib" "$APPDIR/usr/share/applications" "$APPDIR/usr/share/icons/hicolor/scalable/apps"
-          cp -a dist/YouTube-Downloader "$APPDIR/usr/lib/YouTube-Downloader"
-          cp packaging/youtube-downloader.desktop "$APPDIR/youtube-downloader.desktop"
-          cp packaging/youtube-downloader.desktop "$APPDIR/usr/share/applications/"
-          cp packaging/youtube-downloader.svg "$APPDIR/youtube-downloader.svg"
-          cp packaging/youtube-downloader.svg "$APPDIR/usr/share/icons/hicolor/scalable/apps/"
-          printf '#!/bin/sh\nHERE="$(dirname "$(readlink -f "$0")")"\nexec "$HERE/usr/lib/YouTube-Downloader/YouTube-Downloader" "$@"\n' > "$APPDIR/AppRun"
+          cp -a dist/SlaxxDOWNLOAD "$APPDIR/usr/lib/SlaxxDOWNLOAD"
+          mkdir -p "$APPDIR/usr/share/icons/hicolor/512x512/apps"
+          cp packaging/slaxxdownload.desktop "$APPDIR/slaxxdownload.desktop"
+          cp packaging/slaxxdownload.desktop "$APPDIR/usr/share/applications/"
+          cp packaging/slaxxdownload.png "$APPDIR/slaxxdownload.png"
+          cp packaging/slaxxdownload.png "$APPDIR/usr/share/icons/hicolor/512x512/apps/"
+          printf '#!/bin/sh\nHERE="$(dirname "$(readlink -f "$0")")"\nexec "$HERE/usr/lib/SlaxxDOWNLOAD/SlaxxDOWNLOAD" "$@"\n' > "$APPDIR/AppRun"
           chmod +x "$APPDIR/AppRun"
-          desktop-file-validate "$APPDIR/youtube-downloader.desktop"
+          desktop-file-validate "$APPDIR/slaxxdownload.desktop"
           curl -fsSL -o appimagetool https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
           chmod +x appimagetool
           ARCH=x86_64 ./appimagetool --appimage-extract-and-run \
-            "$APPDIR" "out/YouTube-Downloader-${VERSION}-linux-x86_64.AppImage"
+            "$APPDIR" "out/SlaxxDOWNLOAD-${VERSION}-linux-x86_64.AppImage"
           ./out/*.AppImage --appimage-extract >/dev/null
-          test -x squashfs-root/usr/lib/YouTube-Downloader/YouTube-Downloader
-          test -x squashfs-root/usr/lib/YouTube-Downloader/_internal/deno_bin/deno
-          test -x squashfs-root/usr/lib/YouTube-Downloader/_internal/ffmpeg_bin/ffmpeg
+          test -x squashfs-root/usr/lib/SlaxxDOWNLOAD/SlaxxDOWNLOAD
+          test -x squashfs-root/usr/lib/SlaxxDOWNLOAD/_internal/deno_bin/deno
+          test -x squashfs-root/usr/lib/SlaxxDOWNLOAD/_internal/ffmpeg_bin/ffmpeg
 
       - name: Smoke test (Linux)
         if: runner.os == 'Linux'
         run: |
           sudo apt-get install -y -qq xvfb >/dev/null
           rc=0
-          xvfb-run -a timeout 15 dist/YouTube-Downloader/YouTube-Downloader || rc=$?
+          xvfb-run -a timeout 15 dist/SlaxxDOWNLOAD/SlaxxDOWNLOAD || rc=$?
           [ "$rc" = "124" ] || { echo "::error::App exited early with code $rc"; exit 1; }
           echo "::notice title=smoke-test::window opened and stayed up"
 
@@ -286,7 +297,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Read version from the app
-        run: echo "VERSION=$(grep -m1 '^VERSION' youtube_downloader.py | cut -d'"' -f2)" >> "$GITHUB_ENV"
+        run: echo "VERSION=$(grep -m1 '^VERSION' slaxxdownload.py | cut -d'"' -f2)" >> "$GITHUB_ENV"
       - uses: actions/download-artifact@v4
         with:
           path: out
@@ -304,7 +315,7 @@ jobs:
           fi
       - uses: softprops/action-gh-release@v2
         with:
-          name: YouTube Downloader ${{ env.VERSION }}
+          name: SlaxxDOWNLOAD ${{ env.VERSION }}
           tag_name: v${{ env.VERSION }}
           target_commitish: ${{ github.sha }}
           prerelease: false
@@ -312,15 +323,18 @@ jobs:
           overwrite_files: true
           files: out/*
           body: |
-            YouTube Downloader ${{ env.VERSION }} by IT-Dummkopfen – MIT License
+            SlaxxDOWNLOAD ${{ env.VERSION }} by IT-Dummkopfen – MIT License
+
+            Download videos and sound from YouTube and many other websites, record live streams.
+            If one way doesn't work, SlaxxDOWNLOAD tries other ways by itself.
 
             | System | File | How to start |
             |---|---|---|
-            | Windows | `…-windows-x64.zip` | Unzip, open the folder, start `YouTube-Downloader.exe` |
+            | Windows | `…-windows-x64.zip` | Unzip, open the folder, start `SlaxxDOWNLOAD.exe` |
             | macOS (Apple Silicon) | `…-macos-silicon.zip` | Unzip, then right-click the app › Open (not signed by Apple) |
             | Linux (AppImage) | `…-linux-x86_64.AppImage` | `chmod +x` the file, then double-click or run it |
-            | Linux (folder) | `…-linux-x86_64.tar.xz` | `tar -xf` it, then run `YouTube-Downloader/YouTube-Downloader` |
+            | Linux (folder) | `…-linux-x86_64.tar.xz` | `tar -xf` it, then run `SlaxxDOWNLOAD/SlaxxDOWNLOAD` |
 
-            FFmpeg and Deno are built in – nothing else to install.
+            FFmpeg, Deno and curl_cffi are built in – nothing else to install.
 
             Only download videos you made yourself or are allowed to download.

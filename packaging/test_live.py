@@ -27,7 +27,7 @@ except ImportError:  # headless test machine: the GUI part is not needed here
         setattr(tk, sub, types.ModuleType("tkinter." + sub))
         sys.modules["tkinter." + sub] = getattr(tk, sub)
     sys.modules["tkinter"] = tk
-import youtube_downloader as app  # noqa: E402
+import slaxxdownload as app  # noqa: E402
 
 app_ffmpeg, full_ffmpeg = sys.argv[1], sys.argv[2]
 SEG = 2.0

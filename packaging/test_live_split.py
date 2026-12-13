@@ -28,7 +28,7 @@ except ImportError:
         setattr(tk, sub, types.ModuleType("tkinter." + sub))
         sys.modules["tkinter." + sub] = getattr(tk, sub)
     sys.modules["tkinter"] = tk
-import youtube_downloader as app  # noqa: E402
+import slaxxdownload as app  # noqa: E402
 
 app_ffmpeg, full_ffmpeg = sys.argv[1], sys.argv[2]
 ffprobe = os.path.join(os.path.dirname(app_ffmpeg), "ffprobe" + (".exe" if os.name == "nt" else ""))

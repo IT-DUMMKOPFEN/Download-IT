@@ -1,5 +1,5 @@
 @echo off
-rem YouTube Downloader 0.1a by IT-Dummkopfen - Windows build (double-click me)
+rem SlaxxDOWNLOAD 0.1a by IT-Dummkopfen - Windows build (double-click me)
 cd /d "%~dp0"
 
 set "PY=python"
@@ -19,7 +19,7 @@ echo Creating build environment...
 call .venv\Scripts\activate.bat
 
 python -m pip install --upgrade pip
-pip install --upgrade "yt-dlp[default]" imageio-ffmpeg pyinstaller || (pause & exit /b 1)
+pip install --upgrade "yt-dlp[default,curl-cffi]" imageio-ffmpeg pyinstaller || (pause & exit /b 1)
 pip install --upgrade deno || echo Note: Deno could not be installed - YouTube may offer fewer qualities.
 
 set "EXTRA="
@@ -27,10 +27,10 @@ python -c "import deno" >nul 2>nul && set "EXTRA=%EXTRA% --collect-all deno"
 python -c "import yt_dlp_ejs" >nul 2>nul && set "EXTRA=%EXTRA% --collect-all yt_dlp_ejs"
 
 echo Building...
-pyinstaller --noconfirm --clean --windowed --onedir --name "YouTube-Downloader" ^
-  --collect-submodules yt_dlp --collect-all imageio_ffmpeg %EXTRA% youtube_downloader.py || (pause & exit /b 1)
+pyinstaller --noconfirm --clean --windowed --onedir --name "SlaxxDOWNLOAD" ^
+  --collect-submodules yt_dlp --collect-all imageio_ffmpeg --add-data "assets;assets" --icon packaging\icon.ico %EXTRA% slaxxdownload.py || (pause & exit /b 1)
 
 echo.
-echo Done! The program is in:  dist\YouTube-Downloader\YouTube-Downloader.exe
-echo (Pass on the whole "YouTube-Downloader" folder, not just the .exe.)
+echo Done! The program is in:  dist\SlaxxDOWNLOAD\SlaxxDOWNLOAD.exe
+echo (Pass on the whole "SlaxxDOWNLOAD" folder, not just the .exe.)
 pause

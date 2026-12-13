@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-YouTube Downloader 0.1a
+SlaxxDOWNLOAD 0.1a
 by IT-Dummkopfen
 
 A deliberately simple video downloader for YouTube and 1000+ other websites:
@@ -8,7 +8,8 @@ A deliberately simple video downloader for YouTube and 1000+ other websites:
   4. choose where to save.
 Live streams can be recorded with a Start and a Stop button.
 
-Powered by yt-dlp (downloading), FFmpeg (joining video + audio / MP3) and Deno.
+Powered by yt-dlp (downloading), FFmpeg (joining video + audio / MP3), Deno and
+curl_cffi (looking like a normal web browser). If one way fails, others are tried.
 """
 
 import glob
@@ -22,15 +23,16 @@ import subprocess
 import sys
 import threading
 import time
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlparse
 
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 
-APP_NAME = "YouTube Downloader"
+APP_NAME = "SlaxxDOWNLOAD"
 VERSION = "0.1a"
 AUTHOR = "IT-Dummkopfen"
-CONFIG_PATH = os.path.join(os.path.expanduser("~"), ".itd_youtube_downloader.json")
+CONFIG_PATH = os.path.join(os.path.expanduser("~"), ".slaxxdownload.json")
+OLD_CONFIG_PATH = os.path.join(os.path.expanduser("~"), ".itd_youtube_downloader.json")
 
 # Windowed builds (PyInstaller --windowed) have no console; give libraries a
 # harmless place to write so nothing crashes.
@@ -139,7 +141,7 @@ BROWSERS = (("None", None), ("Firefox", "firefox"), ("Chrome", "chrome"), ("Edge
             ("Vivaldi", "vivaldi"), ("Chromium", "chromium"))
 
 
-def base_options(logger, browser=None):
+def base_options(logger, browser=None, extra=None):
     opts = {
         "quiet": True,
         "no_warnings": True,
@@ -159,6 +161,11 @@ def base_options(logger, browser=None):
     deno = find_deno()
     if deno:
         opts["js_runtimes"] = {"deno": {"path": deno}}
+    for key, value in (extra or {}).items():
+        if key == "http_headers":
+            opts.setdefault("http_headers", {}).update(value)
+        else:
+            opts[key] = value
     return opts
 
 
@@ -262,11 +269,29 @@ def _best_audio(formats):
                default=None)
 
 
+def _per_source(info, builder, **kw):
+    """Videos found by the page scanner: list the choices of each one, and
+    remember which file (and page, as referer) each choice belongs to."""
+    sources = info.get("_slaxx_sources") or []
+    out = []
+    for n, src in enumerate(sources, 1):
+        for c in builder(src["info"], **kw):
+            c = dict(c)
+            if len(sources) > 1:
+                c["label"] = f"#{n}  {c['label']}"
+            c["url"] = src["url"]
+            c["referer"] = info.get("_slaxx_referer")
+            out.append(c)
+    return out
+
+
 def build_choices(info):
     """The simple list: one entry per resolution plus MP3.
 
     Each choice is a dict: label, selector, kind ('video'/'audio'), ext.
     """
+    if info.get("_slaxx_sources"):
+        return _per_source(info, build_choices)
     if _is_live(info):
         return build_live_choices(info, all_streams=False)
     formats = [f for f in (info.get("formats") or []) if _usable(f)]
@@ -373,7 +398,9 @@ def describe_stream(f, add_sound=False):
 
 
 def build_all_choices(info, add_sound=True):
-    """Every single stream YouTube offers, best first."""
+    """Every single stream the website offers, best first."""
+    if info.get("_slaxx_sources"):
+        return _per_source(info, build_all_choices, add_sound=add_sound)
     if _is_live(info):
         return build_live_choices(info, all_streams=True)
     formats = [f for f in (info.get("formats") or []) if _usable(f)]
@@ -454,6 +481,8 @@ def build_live_choices(info, all_streams=False):
 
 
 def live_has_separate_sound(info):
+    if info.get("_slaxx_sources"):
+        return any(c.get("audio_fmt") for c in build_choices(info))
     return any(c.get("audio_fmt") for c in build_live_choices(info))
 
 
@@ -775,14 +804,80 @@ class UserError(Exception):
     """An error with a message that can be shown as it is."""
 
 
-def fetch_info(url, browser=None):
-    """Ask the website what it has. Returns (info, note)."""
-    logger = _QuietLogger()
+# ---- different methods, tried one after another --------------------------
+
+def impersonation_available():
+    """Pretending to be a normal browser needs the curl_cffi library."""
     try:
-        with yt_dlp.YoutubeDL(base_options(logger, browser)) as ydl:
-            info = ydl.extract_info(url, download=False)
-    except Exception as exc:
-        raise UserError(friendly_error(logger.last_error or str(exc), browser)) from exc
+        import curl_cffi  # noqa: F401
+        from yt_dlp.networking.impersonate import ImpersonateTarget  # noqa: F401
+        return True
+    except Exception:
+        return False
+
+
+def _impersonate_opts():
+    from yt_dlp.networking.impersonate import ImpersonateTarget
+    return {"impersonate": ImpersonateTarget.from_str("chrome")}
+
+
+def is_youtube(url):
+    host = (urlparse(url).netloc or "").lower()
+    return bool(re.search(r"(^|\.)(youtube\.com|youtu\.be|youtube-nocookie\.com)$", host.split(":")[0]))
+
+
+YT_PLAYERS = {"extractor_args": {"youtube": {"player_client": ["tv", "web_safari", "mweb"]}}}
+
+
+def check_methods(url):
+    """The ways SlaxxDOWNLOAD tries to find a video, in this order."""
+    methods = [{"key": "standard", "name": "the normal way", "opts": {}}]
+    if impersonation_available():
+        methods.append({"key": "browser", "name": "pretending to be a normal web browser",
+                        "opts": _impersonate_opts()})
+    if is_youtube(url):
+        methods.append({"key": "yt-players", "name": "other YouTube players", "opts": YT_PLAYERS})
+    else:
+        methods.append({"key": "generic", "name": "looking for a video player in the page",
+                        "opts": {"force_generic_extractor": True}})
+        methods.append({"key": "scan", "name": "scanning the page for video files", "opts": None})
+    return methods
+
+
+def method_opts(key):
+    if key == "browser" and impersonation_available():
+        return _impersonate_opts()
+    if key == "yt-players":
+        return dict(YT_PLAYERS)
+    if key == "generic":
+        return {"force_generic_extractor": True}
+    return {}
+
+
+FINAL_HINTS = ("private video", "drm", "members-only", "join this channel", "live event will begin",
+               "premieres in", "is_upcoming", "getaddrinfo", "name or service not known",
+               "nodename nor servname", "no address associated", "cookie", "keyring")
+
+
+def _is_final(raw):
+    """Errors where trying another way can't help."""
+    t = (raw or "").lower()
+    return any(h in t for h in FINAL_HINTS)
+
+
+def _best_error(messages):
+    """Of several failures, show the one that explains the most."""
+    def score(m):
+        t = m.lower()
+        for n, key in enumerate(("logged-in", "age-restricted", "blocked in your country", "drm",
+                                 "private", "403", "bot check", "connection")):
+            if key in t:
+                return n
+        return 50 if "no video was found" in t else 20
+    return min(messages, key=score) if messages else "No video was found on this page."
+
+
+def _first_entry(info):
     note = ""
     while info.get("_type") in ("playlist", "multi_video"):
         entries = [e for e in (info.get("entries") or []) if e]
@@ -793,13 +888,204 @@ def fetch_info(url, browser=None):
     return info, note
 
 
-def run_download(url, choice, target, stop_event, on_progress, browser=None):
+# ---- the page scanner: finds video files in pages yt-dlp doesn't know -----
+
+MEDIA_EXTS = "mp4|m4v|webm|mov|mkv|flv|m3u8|mpd|mp3|m4a|ogg|oga|opus|wav"
+_MEDIA_URL = re.compile(r"(?:https?:)?//[^\s\"'<>()\\]+?\.(?:" + MEDIA_EXTS + r")(?:\?[^\s\"'<>\\]*)?(?=[\s\"'<>\\)]|$)", re.I)
+_MEDIA_PATH = re.compile(r"\.(?:" + MEDIA_EXTS + r")(?:[?#]|$)", re.I)
+_SKIP_HOSTS = ("doubleclick.", "googlesyndication.", "google-analytics.", "googletagmanager.",
+               "facebook.com/plugins", "facebook.com/tr", "recaptcha", "platform.twitter.com/widgets",
+               "disqus.com", "addthis.com", "/ads/", "adservice.")
+
+
+def find_media_urls(html, page_url, limit=12):
+    """Video/sound files and embedded players mentioned in a web page."""
+    text = (html or "").replace("\\/", "/").replace("\\u002F", "/").replace("&amp;", "&")
+    found = []
+
+    def add(u):
+        u = (u or "").strip()
+        if not u or u.startswith(("data:", "blob:", "javascript:", "#", "about:")):
+            return
+        u = urljoin(page_url, u)
+        if not u.startswith(("http://", "https://")) or any(h in u for h in _SKIP_HOSTS):
+            return
+        if u not in found and u.split("#")[0] != page_url.split("#")[0]:
+            found.append(u)
+
+    # 1. <video>, <audio>, <source>, <embed>
+    for m in re.finditer(r"<(?:video|audio|source|embed)\b[^>]*?\s(?:data-)?src\s*=\s*[\"']([^\"']+)", text, re.I):
+        add(m.group(1))
+    # 2. meta tags (og:video, twitter:player:stream), both attribute orders
+    for m in re.finditer(r"<meta\b[^>]*>", text, re.I):
+        tag = m.group(0)
+        if re.search(r"(?:property|name)\s*=\s*[\"'](?:og:video(?::url|:secure_url)?|twitter:player:stream)[\"']",
+                     tag, re.I):
+            c = re.search(r"content\s*=\s*[\"']([^\"']+)", tag, re.I)
+            if c:
+                add(c.group(1))
+    # 3. JSON and data attributes that point at media files
+    for m in re.finditer(r"\"(?:contentUrl|embedUrl|file|src|url|videoUrl|video_url|hls|hlsUrl|dash|mp4|stream)\"\s*:\s*\"([^\"]+)\"",
+                         text):
+        if _MEDIA_PATH.search(m.group(1)) or "m3u8" in m.group(1) or ".mpd" in m.group(1):
+            add(m.group(1))
+    for m in re.finditer(r"data-[\w-]*(?:video|src|url|file|stream)[\w-]*\s*=\s*[\"']([^\"']+)[\"']", text, re.I):
+        if _MEDIA_PATH.search(m.group(1)):
+            add(m.group(1))
+    # 4. any other link to a media file
+    for m in re.finditer(r"href\s*=\s*[\"']([^\"']+)[\"']", text, re.I):
+        if _MEDIA_PATH.search(m.group(1)):
+            add(m.group(1))
+    for m in _MEDIA_URL.finditer(text):
+        add(m.group(0))
+    # 5. embedded players (YouTube, Vimeo, … inside an <iframe>)
+    for m in re.finditer(r"<iframe\b[^>]*?\s(?:data-)?src\s*=\s*[\"']([^\"']+)", text, re.I):
+        add(m.group(1))
+    return found[:limit]
+
+
+def page_title(html):
+    m = re.search(r"<title[^>]*>(.*?)</title>", html or "", re.I | re.S)
+    if not m:
+        return ""
+    import html as htmlmod
+    return re.sub(r"\s+", " ", htmlmod.unescape(m.group(1))).strip()[:150]
+
+
+def scan_page(url, browser=None, max_sources=6):
+    """Our own method: read the page, collect video files and embedded players,
+    and ask yt-dlp about each of them."""
+    logger = _QuietLogger()
+    html = None
+    errors = []
+    tries = [{}] + ([_impersonate_opts()] if impersonation_available() else [])
+    for extra in tries:
+        try:
+            with yt_dlp.YoutubeDL(base_options(logger, browser, extra)) as ydl:
+                with ydl.urlopen(YtRequest(url)) as resp:
+                    html = resp.read(8_000_000).decode("utf-8", "replace")
+            break
+        except Exception as exc:
+            errors.append(str(exc))
+    if html is None:
+        raise UserError(friendly_error(errors[-1] if errors else "", browser))
+
+    candidates = find_media_urls(html, url)
+    sources = []
+    extra = {"http_headers": {"Referer": url}}
+    with yt_dlp.YoutubeDL(base_options(logger, browser, extra)) as ydl:
+        for cand in candidates:
+            if len(sources) >= max_sources:
+                break
+            try:
+                info, _note = _first_entry(ydl.extract_info(cand, download=False))
+            except Exception:
+                continue
+            if info.get("formats") or info.get("url"):
+                sources.append({"url": info.get("webpage_url") or cand, "info": info})
+    if not sources:
+        raise UserError("No video was found on this page.")
+
+    first = dict(sources[0]["info"])
+    title = page_title(html)
+    if title and (len(sources) > 1 or first.get("extractor_key") in (None, "Generic")):
+        first["title"] = title
+    first["_slaxx_sources"] = sources
+    first["_slaxx_referer"] = url
+    first["webpage_url"] = sources[0]["url"]
+    return first
+
+
+def fetch_info(url, browser=None, on_status=None):
+    """Ask the website what it has, trying one method after another.
+    Returns (info, note)."""
+    methods = check_methods(url)
+    errors = []
+    for i, method in enumerate(methods):
+        if i and on_status:
+            on_status(f"That didn't work – trying another way ({i + 1}/{len(methods)}): "
+                      f"{method['name']}…")
+        logger = _QuietLogger()
+        raw = ""
+        try:
+            if method["key"] == "scan":
+                info, note = scan_page(url, browser), ""
+                sources = info.get("_slaxx_sources") or []
+                if len(sources) > 1:
+                    note = f"Found {len(sources)} videos on this page – all are listed."
+            else:
+                with yt_dlp.YoutubeDL(base_options(logger, browser, method["opts"])) as ydl:
+                    info = ydl.extract_info(url, download=False)
+                info, note = _first_entry(info)
+            if not (info.get("formats") or info.get("url")):
+                raise UserError("No video was found on this page.")
+            info["_slaxx_method"] = method["key"]
+            info["_slaxx_method_name"] = method["name"]
+            return info, note
+        except UserError as exc:
+            message = str(exc)
+        except Exception as exc:
+            raw = logger.last_error or str(exc)
+            message = friendly_error(raw, browser)
+        errors.append(message)
+        if _is_final(raw):
+            break
+    raise UserError(_best_error(errors))
+
+
+class _Failed(Exception):
+    def __init__(self, raw, message):
+        super().__init__(message)
+        self.raw = raw
+
+
+def _download_attempts(url, choice, method):
+    """(label, format selector, extra yt-dlp options) to try, in order."""
+    base = method_opts(method)
+    if choice.get("referer"):
+        base["http_headers"] = {"Referer": choice["referer"]}
+    sel = choice["selector"]
+    imp = _impersonate_opts() if impersonation_available() and "impersonate" not in base else None
+    attempts = [("the normal way", sel, base)]
+    if imp:
+        attempts.append(("pretending to be a normal web browser", sel, {**base, **imp}))
+    if is_youtube(url) and method != "yt-players":
+        attempts.append(("other YouTube players", sel, {**base, **YT_PLAYERS}))
+    simpler = "ba/b" if choice["kind"] == "audio" else "bv*+ba/b"
+    if simpler != sel:
+        attempts.append(("a simpler format", simpler, {**base, **(imp or {})}))
+    if sel != "b" and simpler != "b":
+        attempts.append(("the single best file", "b", {**base, **(imp or {})}))
+    return attempts
+
+
+def run_download(url, choice, target, stop_event, on_progress, browser=None, method=None):
     """Download one choice to target (its extension may change, e.g. to .mkv).
-    Returns the path of the finished file. Raises DownloadCancelled or UserError."""
+    If a way fails, others are tried. Returns the path of the finished file.
+    Raises DownloadCancelled or UserError."""
+    stem, _ext = os.path.splitext(target)
+    attempts = _download_attempts(url, choice, method)
+    errors = []
+    for i, (label, selector, extra) in enumerate(attempts):
+        if i:
+            remove_leftovers(stem)
+            on_progress(0, f"That didn't work – trying another way ({i + 1}/{len(attempts)}): {label}…")
+        try:
+            return _download_once(url, choice, selector, target, stop_event, on_progress, browser, extra)
+        except DownloadCancelled:
+            raise
+        except _Failed as exc:
+            errors.append(str(exc))
+            if _is_final(exc.raw):
+                break
+    raise UserError(_best_error(errors))
+
+
+def _download_once(url, choice, selector, target, stop_event, on_progress, browser, extra):
     logger = _QuietLogger()
     stem, _ext = os.path.splitext(target)
     parts = {"n": 0, "current": None, "final": None}
-    merging = "+" in choice["selector"]
+    merging = "+" in selector
 
     def progress_hook(d):
         if stop_event.is_set():
@@ -842,9 +1128,9 @@ def run_download(url, choice, target, stop_event, on_progress, browser=None):
             if path:
                 parts["final"] = path
 
-    opts = base_options(logger, browser)
+    opts = base_options(logger, browser, extra)
     opts.update({
-        "format": choice["selector"],
+        "format": selector,
         "outtmpl": stem.replace("%", "%%") + ".%(ext)s",
         "overwrites": True,
         "progress_hooks": [progress_hook],
@@ -866,7 +1152,8 @@ def run_download(url, choice, target, stop_event, on_progress, browser=None):
         if stop_event.is_set() or isinstance(exc, DownloadCancelled):
             remove_leftovers(stem)
             raise DownloadCancelled() from exc
-        raise UserError(friendly_error(logger.last_error or str(exc), browser)) from exc
+        raw = logger.last_error or str(exc)
+        raise _Failed(raw, friendly_error(raw, browser)) from exc
 
     final = parts["final"]
     if not final or not os.path.isfile(final):
@@ -875,12 +1162,12 @@ def run_download(url, choice, target, stop_event, on_progress, browser=None):
         found = [p for p in glob.glob(glob.escape(stem) + ".*")
                  if not p.endswith((".part", ".ytdl"))]
         if not found:
-            raise UserError("The download finished, but the file could not be found.")
+            raise _Failed("", "The download finished, but the file could not be found.")
         final = found[0]
     return final
 
 
-def record_live(choice, target, stop_event, on_status, browser=None):
+def record_live(choice, target, stop_event, on_status, browser=None, method=None):
     """Record a running live stream until stop_event is set or it ends.
     If picture and sound come as two streams, both are recorded at the same
     time and joined. Returns (final_path, note)."""
@@ -910,8 +1197,11 @@ def record_live(choice, target, stop_event, on_status, browser=None):
             except OSError:
                 pass
 
+    extra = method_opts(method)
+    if choice.get("referer"):
+        extra["http_headers"] = {"Referer": choice["referer"]}
     try:
-        with yt_dlp.YoutubeDL(base_options(logger, browser)) as ydl:
+        with yt_dlp.YoutubeDL(base_options(logger, browser, extra)) as ydl:
             def fetcher(headers):
                 def fetch(url):
                     with ydl.urlopen(YtRequest(url, headers=headers)) as resp:
@@ -988,12 +1278,32 @@ def record_live(choice, target, stop_event, on_status, browser=None):
 # Settings (last folder, all-streams view, browser login)
 # --------------------------------------------------------------------------
 
-def load_settings():
+def find_asset(name):
+    for base in _bundle_dirs():
+        path = os.path.join(base, "assets", name)
+        if os.path.isfile(path):
+            return path
+    return None
+
+
+def load_logo(size):
+    path = find_asset(f"logo-{size}.png")
+    if not path:
+        return None
     try:
-        with open(CONFIG_PATH, "r", encoding="utf-8") as fh:
-            return json.load(fh)
+        return tk.PhotoImage(file=path)
     except Exception:
-        return {}
+        return None
+
+
+def load_settings():
+    for path in (CONFIG_PATH, OLD_CONFIG_PATH):     # keep settings of the old "YouTube Downloader"
+        try:
+            with open(path, "r", encoding="utf-8") as fh:
+                return json.load(fh)
+        except Exception:
+            continue
+    return {}
 
 
 def save_settings(settings):
@@ -1021,6 +1331,13 @@ class App:
         self.settings = load_settings()
 
         root.title(f"{APP_NAME} {VERSION}")
+        icon = load_logo(64)
+        if icon is not None:
+            self._icon = icon
+            try:
+                root.iconphoto(True, icon)
+            except tk.TclError:
+                pass
         root.minsize(640, 500)
         if sys.platform.startswith("linux"):
             try:
@@ -1062,8 +1379,18 @@ class App:
 
     def _build_widgets(self):
         pad = {"padx": 14}
-        frame = ttk.Frame(self.root, padding=(0, 12, 0, 12))
+        frame = ttk.Frame(self.root, padding=(0, 10, 0, 12))
         frame.pack(fill="both", expand=True)
+
+        header = ttk.Frame(frame)
+        header.pack(fill="x", pady=(0, 10), **pad)
+        self._logo = load_logo(48)
+        if self._logo is not None:
+            ttk.Label(header, image=self._logo).pack(side="left", padx=(0, 10))
+        names = ttk.Frame(header)
+        names.pack(side="left")
+        ttk.Label(names, text=APP_NAME, font=("TkDefaultFont", 16, "bold")).pack(anchor="w")
+        ttk.Label(names, text=f"Version {VERSION}  ·  by {AUTHOR}", foreground="#667").pack(anchor="w")
 
         ttk.Label(frame, text="1.  Paste a link – YouTube or any other website with a video or live stream:"
                   ).pack(anchor="w", **pad)
@@ -1174,6 +1501,10 @@ class App:
             "Vimeo, Dailymotion, Twitch, ARD and ZDF Mediathek, arte, X/Twitter, Reddit, "
             "SoundCloud, Bandcamp and TikTok.\n\n"
             "For other pages it looks for a video in the page itself.\n\n"
+            "If something doesn't work, SlaxxDOWNLOAD tries other ways by itself: it pretends "
+            "to be a normal web browser, uses other YouTube players, searches the page for a "
+            "video player and finally scans the page for video files. Downloads that fail are "
+            "retried the same way, if needed with a simpler format.\n\n"
             "Some websites only show videos to logged-in users: use Settings › Use login "
             "from browser.\n\nCopy-protected (DRM) videos, e.g. from Netflix or Disney+, "
             "can't be downloaded.")
@@ -1183,7 +1514,7 @@ class App:
             f"About {APP_NAME}",
             f"{APP_NAME}\nVersion {VERSION}\nby {AUTHOR}\n\n"
             "Free software under the MIT License.\n"
-            "Powered by yt-dlp, FFmpeg and Deno.\n\n"
+            "Powered by yt-dlp, FFmpeg, Deno and curl_cffi.\n\n"
             "Please only download videos you made yourself or are allowed to "
             "download. Many websites' terms of service restrict downloading.",
         )
@@ -1247,7 +1578,8 @@ class App:
 
     def _worker_check(self, url):
         try:
-            info, note = fetch_info(url, self.settings.get("browser"))
+            info, note = fetch_info(url, self.settings.get("browser"),
+                                    on_status=lambda msg: self.events.put(("live", msg)))
             self.events.put(("checked", (info, note)))
         except Exception as exc:
             self.events.put(("error", str(exc) if isinstance(exc, UserError)
@@ -1308,6 +1640,8 @@ class App:
                 extra.append(f"Found on {self.info.get('webpage_url_domain') or site}.")
             if getattr(self, "check_note", ""):
                 extra.append(self.check_note)
+            if self.info.get("_slaxx_method") not in (None, "standard"):
+                extra.append(f"(Found by {self.info.get('_slaxx_method_name')}.)")
             if extra:
                 self.status_var.set(" ".join(extra) + "  " + self.status_var.get())
         else:
@@ -1362,20 +1696,22 @@ class App:
             self.progress.start(20)
             self.status_var.set("Connecting to the live stream…")
             self.set_busy(True, "live")
-            threading.Thread(target=self._worker_live, args=(choice, target), daemon=True).start()
+            threading.Thread(target=self._worker_live,
+                             args=(choice, target, self.info.get("_slaxx_method")), daemon=True).start()
         else:
             self.progress.config(mode="determinate", value=0)
             self.status_var.set("Starting download…")
             self.set_busy(True, "download")
-            url = self.info.get("webpage_url") or self.url_var.get().strip()
-            threading.Thread(target=self._worker_download, args=(url, choice, target),
+            url = choice.get("url") or self.info.get("webpage_url") or self.url_var.get().strip()
+            threading.Thread(target=self._worker_download,
+                             args=(url, choice, target, self.info.get("_slaxx_method")),
                              daemon=True).start()
 
-    def _worker_download(self, url, choice, target):
+    def _worker_download(self, url, choice, target, method=None):
         try:
             final = run_download(url, choice, target, self.stop_event,
                                  lambda pct, msg: self.events.put(("progress", pct, msg)),
-                                 self.settings.get("browser"))
+                                 self.settings.get("browser"), method)
             ffmpeg = find_ffmpeg()
             if choice["kind"] == "video" and ffmpeg and not has_sound(ffmpeg, final):
                 final += "\n\nNote: this video has no sound – the website didn't offer any."
@@ -1386,11 +1722,11 @@ class App:
             self.events.put(("error", str(exc) if isinstance(exc, UserError)
                              else friendly_error(str(exc))))
 
-    def _worker_live(self, choice, target):
+    def _worker_live(self, choice, target, method=None):
         try:
             final, note = record_live(choice, target, self.stop_event,
                                       lambda msg: self.events.put(("live", msg)),
-                                      self.settings.get("browser"))
+                                      self.settings.get("browser"), method)
             self.events.put(("done", final if not note else f"{final}\n\n{note}"))
         except DownloadCancelled as exc:
             msg = str(exc)

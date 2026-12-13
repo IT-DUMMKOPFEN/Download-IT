@@ -1,0 +1,142 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <radialGradient id="recg_unused" cx="40%" cy="35%" r="70%"><stop offset="0" stop-color="#ff9aa4"/><stop offset="0.45" stop-color="#ff3b4e"/><stop offset="1" stop-color="#a3101f"/></radialGradient>
+    <radialGradient id="lens" cx="40%" cy="35%" r="70%"><stop offset="0" stop-color="#7fc4ff"/><stop offset="0.5" stop-color="#1b4f9e"/><stop offset="1" stop-color="#050d1f"/></radialGradient>
+    <radialGradient id="bg" cx="50%" cy="38%" r="75%">
+      <stop offset="0" stop-color="#1b3f7a"/>
+      <stop offset="0.55" stop-color="#0c2149"/>
+      <stop offset="1" stop-color="#050d1f"/>
+    </radialGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#9fb6d8"/>
+      <stop offset="0.5" stop-color="#2a4a7d"/>
+      <stop offset="1" stop-color="#8aa3c8"/>
+    </linearGradient>
+    <linearGradient id="waveA" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#7fc4ff"/>
+      <stop offset="0.5" stop-color="#2f78e0"/>
+      <stop offset="1" stop-color="#123e8c"/>
+    </linearGradient>
+    <linearGradient id="waveB" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="0.45" stop-color="#cfdcee"/>
+      <stop offset="1" stop-color="#6f86ab"/>
+    </linearGradient>
+    <linearGradient id="silver" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="0.45" stop-color="#d4dfee"/>
+      <stop offset="0.55" stop-color="#9fb2cf"/>
+      <stop offset="1" stop-color="#e9f0fa"/>
+    </linearGradient>
+    <linearGradient id="silverH" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#8ea3c4"/>
+      <stop offset="0.35" stop-color="#ffffff"/>
+      <stop offset="0.7" stop-color="#b9c8de"/>
+      <stop offset="1" stop-color="#6c82a6"/>
+    </linearGradient>
+    <linearGradient id="handle" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#0f2f6b"/>
+      <stop offset="0.4" stop-color="#3b8cff"/>
+      <stop offset="0.6" stop-color="#7fc4ff"/>
+      <stop offset="1" stop-color="#16408c"/>
+    </linearGradient>
+    <linearGradient id="bristle" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#e8eef8"/>
+      <stop offset="0.55" stop-color="#9fb2cf"/>
+      <stop offset="0.75" stop-color="#3b8cff"/>
+      <stop offset="1" stop-color="#7fc4ff"/>
+    </linearGradient>
+    <linearGradient id="txt" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="0.5" stop-color="#e3ebf7"/>
+      <stop offset="1" stop-color="#a9bcd8"/>
+    </linearGradient>
+    <linearGradient id="txt2" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#dfe8f6"/>
+      <stop offset="0.5" stop-color="#a7bad6"/>
+      <stop offset="1" stop-color="#6f86ab"/>
+    </linearGradient>
+    <filter id="glow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="3" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="4" stdDeviation="5" flood-color="#000" flood-opacity="0.55"/>
+    </filter>
+    <clipPath id="clip"><rect x="14" y="14" width="484" height="484" rx="92"/></clipPath>
+
+    <linearGradient id="arrow" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#7fc4ff"/>
+      <stop offset="0.55" stop-color="#3b8cff"/>
+      <stop offset="1" stop-color="#1b5fd0"/>
+    </linearGradient>
+    <linearGradient id="arrowEdge" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#0f2f6b"/><stop offset="0.5" stop-color="#9fd2ff"/><stop offset="1" stop-color="#0f2f6b"/>
+    </linearGradient>
+    <radialGradient id="play" cx="40%" cy="35%" r="70%"><stop offset="0" stop-color="#7fc4ff"/><stop offset="0.5" stop-color="#1b5fd0"/><stop offset="1" stop-color="#0a2252"/></radialGradient>
+  </defs>
+
+  <rect x="8" y="8" width="496" height="496" rx="98" fill="url(#rim)"/>
+  <rect x="14" y="14" width="484" height="484" rx="92" fill="url(#bg)"/>
+
+  <!-- network lines and stars -->
+  <g clip-path="url(#clip)" stroke="#3b8cff" stroke-opacity="0.35" stroke-width="1.4" fill="none">
+    <path d="M40 120 L110 70 L190 40"/>
+    <path d="M360 40 L420 90 L480 70"/>
+    <path d="M420 90 L470 170 L500 230"/>
+    <path d="M30 300 L60 360 L40 430"/>
+    <path d="M440 300 L480 340"/>
+    <path d="M300 30 L360 40"/>
+  </g>
+  <g clip-path="url(#clip)" fill="#7fc4ff" filter="url(#glow)">
+    <circle cx="110" cy="70" r="3.2"/><circle cx="190" cy="40" r="2.4"/>
+    <circle cx="420" cy="90" r="3.4"/><circle cx="470" cy="170" r="2.6"/>
+    <circle cx="60" cy="360" r="3"/><circle cx="40" cy="120" r="2.2"/>
+    <circle cx="360" cy="40" r="2.6"/><circle cx="480" cy="340" r="2.4"/>
+    <circle cx="300" cy="30" r="1.8"/><circle cx="150" cy="120" r="1.6"/>
+    <circle cx="455" cy="250" r="1.8"/><circle cx="85" cy="250" r="1.6"/>
+  </g>
+
+  <!-- wave swoosh (like SlaxxCUT) -->
+  <g filter="url(#shadow)">
+    <path d="M250 70 C140 60 60 140 70 245 C78 330 150 390 250 392 C190 372 128 320 122 245 C116 160 175 95 250 70 Z" fill="url(#waveA)"/>
+    <path d="M232 98 C160 104 108 165 112 240 C116 310 165 360 232 376 C188 350 152 302 150 242 C148 175 186 120 232 98 Z" fill="url(#waveB)" opacity="0.95"/>
+    <path d="M70 330 C130 392 230 412 330 380 C390 362 440 368 470 382 C420 350 360 345 300 360 C210 382 130 372 70 330 Z" fill="url(#waveA)"/>
+    <path d="M95 352 C160 395 245 402 320 382 C370 370 410 372 440 380 C400 360 350 358 300 370 C230 388 160 384 95 352 Z" fill="url(#waveB)" opacity="0.8"/>
+  </g>
+
+    <!-- cloud with download arrow (downloader) -->
+  <g filter="url(#shadow)">
+    <path d="M214 236 C176 236 160 206 172 180 C182 158 206 150 226 156 C234 120 266 98 302 100
+             C340 102 366 126 374 156 C410 150 446 174 446 208 C446 230 430 246 406 246 Z"
+          fill="url(#silver)" stroke="#6c82a6" stroke-width="2"/>
+    <path d="M226 226 C200 226 190 206 198 190 C206 174 222 170 238 176 C244 140 270 120 302 122
+             C332 124 352 144 358 172 C390 166 420 184 420 208 C420 222 410 232 396 234 Z"
+          fill="#ffffff" opacity="0.35"/>
+  </g>
+  <!-- tray -->
+  <g filter="url(#shadow)">
+    <path d="M226 300 L226 332 Q226 346 240 346 L380 346 Q394 346 394 332 L394 300"
+          fill="none" stroke="url(#silverH)" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+  <!-- arrow -->
+  <g filter="url(#glow)">
+    <rect x="290" y="150" width="40" height="112" rx="10" fill="url(#arrow)" stroke="url(#arrowEdge)" stroke-width="2"/>
+    <path d="M246 252 L374 252 L310 322 Z" fill="url(#arrow)" stroke="url(#arrowEdge)" stroke-width="2" stroke-linejoin="round"/>
+    <rect x="298" y="158" width="9" height="96" rx="4" fill="#ffffff" opacity="0.45"/>
+  </g>
+  <!-- play badge (video) -->
+  <g filter="url(#shadow)">
+    <circle cx="164" cy="292" r="48" fill="url(#silver)" stroke="#6c82a6" stroke-width="2"/>
+    <circle cx="164" cy="292" r="34" fill="url(#play)" stroke="#9fd2ff" stroke-width="3"/>
+    <path d="M152 274 L184 292 L152 310 Z" fill="#ffffff"/>
+    <ellipse cx="153" cy="280" rx="10" ry="6" fill="#ffffff" opacity="0.35"/>
+  </g>
+
+  <!-- text -->
+  <g filter="url(#shadow)" font-family="Inter, 'DejaVu Sans', sans-serif" font-style="italic" font-weight="900" transform="translate(6 0)">
+    <path d="M40 444 L56 456 L40 468 Z" fill="#cdd9ea"/>
+    <path d="M52 449 L61 456 L52 463 Z" fill="#3b8cff"/>
+    <text x="68" y="470" font-size="47" letter-spacing="-1.6" textLength="400" lengthAdjust="spacingAndGlyphs"><tspan fill="url(#txt)">Slaxx</tspan><tspan fill="url(#txt2)">DOWNLOAD</tspan></text>
+  </g>
+</svg>
