@@ -1,5 +1,5 @@
 #!/bin/bash
-# SlaxxDOWNLOAD 0.1a by IT-Dummkopfen - macOS build (double-click me)
+# SlaxxDOWNLOAD 0.2 by IT-Dummkopfen - macOS build (double-click me)
 set -e
 cd "$(dirname "$0")"
 
@@ -27,10 +27,10 @@ pyinstaller --noconfirm --clean --windowed --onedir --name "SlaxxDOWNLOAD" \
   --osx-bundle-identifier de.itdummkopfen.slaxxdownload \
   --collect-submodules yt_dlp --collect-all imageio_ffmpeg --add-data "assets:assets" --icon packaging/icon.icns "${EXTRA[@]}" slaxxdownload.py
 
-ditto -c -k --keepParent "dist/SlaxxDOWNLOAD.app" "dist/SlaxxDOWNLOAD-0.1a-macOS.zip"
+ditto -c -k --keepParent "dist/SlaxxDOWNLOAD.app" "dist/SlaxxDOWNLOAD-0.2-macOS.zip"
 
 echo
 echo "Done! The app is in: dist/SlaxxDOWNLOAD.app"
-echo "Zip for passing on:  dist/SlaxxDOWNLOAD-0.1a-macOS.zip"
+echo "Zip for passing on:  dist/SlaxxDOWNLOAD-0.2-macOS.zip"
 echo "First start: right-click the app > Open (it is not signed by Apple)."
 read -r -p "Press Enter to close."

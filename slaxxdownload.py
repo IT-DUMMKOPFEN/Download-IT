@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-SlaxxDOWNLOAD 0.1a
+SlaxxDOWNLOAD 0.2
 by IT-Dummkopfen
 
 A deliberately simple video downloader for YouTube and 1000+ other websites:
@@ -29,7 +29,7 @@ import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 
 APP_NAME = "SlaxxDOWNLOAD"
-VERSION = "0.1a"
+VERSION = "0.2"
 AUTHOR = "IT-Dummkopfen"
 CONFIG_PATH = os.path.join(os.path.expanduser("~"), ".slaxxdownload.json")
 OLD_CONFIG_PATH = os.path.join(os.path.expanduser("~"), ".itd_youtube_downloader.json")

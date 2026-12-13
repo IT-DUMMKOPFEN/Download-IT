@@ -1,5 +1,5 @@
 @echo off
-rem SlaxxDOWNLOAD 0.1a by IT-Dummkopfen - Windows build (double-click me)
+rem SlaxxDOWNLOAD 0.2 by IT-Dummkopfen - Windows build (double-click me)
 cd /d "%~dp0"
 
 set "PY=python"

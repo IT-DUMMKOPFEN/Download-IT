@@ -1,6 +1,6 @@
 <p align="center"><img src="assets/logo-256.png" width="180" alt="SlaxxDOWNLOAD"></p>
 
-# SlaxxDOWNLOAD 0.1a
+# SlaxxDOWNLOAD 0.2
 
 by **IT-Dummkopfen** – part of the Slaxx tools (formerly “YouTube Downloader”)
 
@@ -53,10 +53,10 @@ Ready-made programs are on the [Releases page](../../releases):
 
 | System | File |
 |---|---|
-| Windows | `SlaxxDOWNLOAD-0.1a-windows-x64.zip` |
-| macOS (Apple Silicon) | `SlaxxDOWNLOAD-0.1a-macos-silicon.zip` |
-| Linux (AppImage) | `SlaxxDOWNLOAD-0.1a-linux-x86_64.AppImage` |
-| Linux (folder) | `SlaxxDOWNLOAD-0.1a-linux-x86_64.tar.xz` |
+| Windows | `SlaxxDOWNLOAD-0.2-windows-x64.zip` |
+| macOS (Apple Silicon) | `SlaxxDOWNLOAD-0.2-macos-silicon.zip` |
+| Linux (AppImage) | `SlaxxDOWNLOAD-0.2-linux-x86_64.AppImage` |
+| Linux (folder) | `SlaxxDOWNLOAD-0.2-linux-x86_64.tar.xz` |
 
 FFmpeg, Deno and curl_cffi are built in. Everything is built automatically by GitHub Actions,
 including a tiny FFmpeg that only knows MP4, WebM and MP3 (see `packaging/build_ffmpeg.sh`).
